@@ -1,0 +1,561 @@
+function [isbadframe, selection] = badPeriodSelector(input, opts)
+%BADPERIODSELECTOR  GUI to inspect frame similarities and pick a bad-frame threshold.
+%
+%   isbadframe = badPeriodSelector(input)
+%   [isbadframe, selection] = badPeriodSelector(input, Name, Value, ...)
+%
+%   input : a frameQC output file, a folder containing frameQC files
+%           ('*<flag>.mat'), or a cell/string array of frameQC files.
+%           Multiple trials are concatenated (ordered by trial number when
+%           available).
+%
+%   The window shows, for the selected metric:
+%     top    - the frame x frame similarity matrix (block-diagonal over
+%              trials, vik colormap centred on the threshold)
+%     middle - consecutive-frame similarity (diagonal +1, blue), similarity
+%              to the reference image (orange) and the threshold (red)
+%     bottom - pre-existing (black, if any) and inferred (red) bad frames
+%   Trial extents are drawn as transparent boxes. All plots share the
+%   x-axis: drag to pan, scroll to zoom, double-click (or 'Reset view') to
+%   show everything.
+%
+%   Labeling rule: a frame is bad if its similarity to the reference image is
+%   below the threshold, or undefined (frame without data):
+%       isbadframe = ~(ref_similarity >= threshold)
+%   The threshold starts at the 5% lowest reference similarity. When
+%   pre-existing bad periods exist, the threshold that best reproduces them
+%   (max. IoU, see bpi_optimalThreshold) is shown and can be applied.
+%
+%   'Save and Close' writes the selection (variable 'badperiod_selection')
+%   to the output file and returns. Closing the window otherwise returns
+%   empty outputs and writes nothing.
+%
+% NAME-VALUE OPTIONS
+%   outfile     : output .mat file. Default: <folder>/badPeriodSelection.mat
+%                 for folder or list input, <name>_badPeriodSelection.mat
+%                 next to a single input file. Existing files are overwritten.
+%   flag        : frameQC filename suffix (default '_frameQC').
+%   max_display : max. heatmap size in bins; larger concatenations are
+%                 block-averaged for display only (default 2500).
+%   metric      : initially selected metric (default: first available).
+%   threshold   : initial threshold (default: 5% lowest reference similarity).
+%
+% OUTPUTS
+%   isbadframe : [N x 1] logical, inferred bad frames of all concatenated
+%                trials ([] if closed without saving).
+%   selection  : the saved struct ([] if closed without saving):
+%     .metric, .threshold, .rule
+%     .optimal_threshold, .optimal_iou, .optimal_accuracy (NaN if no
+%      pre-existing bad periods)
+%     .iou_at_threshold, .accuracy_at_threshold
+%     .isbadframe, .isbadframe_preexisting   (concatenated)
+%     .trial_offsets, .n_frames, .frameQC_files, .created
+%     .trials(k): per input trial
+%         .source_file, .frameQC_file, .trial_num, .nfr
+%         .consecutive_similarity, .ref_similarity      (selected metric)
+%         .consecutive_similarity_all, .ref_similarity_all  (all metrics)
+%         .badperiods_preexisting, .isbadframe_preexisting
+%         .badperiods_inferred ([trial start end], Movie.badperiods format),
+%         .isbadframe_inferred, .frameQC_params
+%
+% See also FRAMEQC, RUNBADPERIODINFERENCE, BPI_OPTIMALTHRESHOLD.
+arguments
+    input
+    opts.outfile char = ''
+    opts.flag char = '_frameQC'
+    opts.max_display (1,1) double {mustBeInteger, mustBePositive} = 2500
+    opts.metric char = ''
+    opts.threshold double = []
+end
+
+files = bpi_listQCFiles(input, opts.flag);
+D = bpi_loadQC(files);
+
+outfile = opts.outfile;
+if isempty(outfile)
+    if (ischar(input) || (isstring(input) && isscalar(input))) && isfolder(input)
+        outfile = fullfile(char(input), 'badPeriodSelection.mat');
+    elseif numel(D.files) == 1
+        [p, n] = fileparts(D.files{1});
+        if endsWith(n, opts.flag)
+            n = n(1:end-numel(opts.flag));
+        end
+        outfile = fullfile(p, [n '_badPeriodSelection.mat']);
+    else
+        outfile = fullfile(fileparts(D.files{1}), 'badPeriodSelection.mat');
+    end
+end
+
+[isbadframe, selection] = runGUI(D, opts, outfile);
+end
+
+
+%% ============================================================== GUI
+function [isbadframe, selection] = runGUI(D, opts, outfile)
+isbadframe = [];
+selection = [];
+saved = false;
+
+N = D.N;
+K = numel(D.files);
+metrics = D.metrics;
+x = (1:N)';
+fbin = max(1, ceil(N / opts.max_display));   % heatmap display bin (frames)
+cache = struct();                             % metric -> display matrix
+drag = struct('active', false, 'x0', 0, 'xl0', [0.5 N+0.5], 'wpix', 1);
+cur = struct('metric', '', 's', [], 'c', [], 'th', NaN, ...
+    'opt', NaN, 'optIoU', NaN, 'optAcc', NaN, ...
+    'ylo', 0, 'yhi', 1, 'inferred', false(N, 1));
+
+mi = 1;
+if ~isempty(opts.metric)
+    mi = find(strcmp(metrics, opts.metric), 1);
+    if isempty(mi)
+        warning('badPeriodSelector:metric', 'Metric ''%s'' not available; using ''%s''.', ...
+            opts.metric, metrics{1});
+        mi = 1;
+    end
+end
+
+% trial extents (frame edges)
+tS = D.offset + 0.5;
+tE = D.offset + D.nfr + 0.5;
+
+% ------------------------------------------------------------ figure
+fig = figure('Name', sprintf('Bad period selector - %d trial(s), %d frames', K, N), ...
+    'NumberTitle', 'off', 'Color', 'w', 'MenuBar', 'none', 'ToolBar', 'none', ...
+    'Units', 'normalized', 'OuterPosition', [0.03 0.05 0.94 0.9]);
+fig.Units = 'pixels';
+bg = fig.Color;
+
+% ---------------------------------------------------------- controls
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.005 0.94 0.045 0.03], ...
+    'String', 'metric:', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
+hMetric = uicontrol(fig, 'Style', 'popupmenu', 'Units', 'normalized', ...
+    'Position', [0.055 0.944 0.10 0.035], 'String', metrics, 'Value', mi, ...
+    'Callback', @onMetric);
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.16 0.94 0.05 0.03], ...
+    'String', 'threshold:', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
+hSlider = uicontrol(fig, 'Style', 'slider', 'Units', 'normalized', ...
+    'Position', [0.215 0.948 0.19 0.028], 'Min', 0, 'Max', 1, 'Value', 0.5, ...
+    'SliderStep', [0.002 0.02], 'Callback', @onSlider);
+addlistener(hSlider, 'ContinuousValueChange', @onSlider);
+hEdit = uicontrol(fig, 'Style', 'edit', 'Units', 'normalized', ...
+    'Position', [0.41 0.944 0.065 0.035], 'Callback', @onEdit);
+hOpt = uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.48 0.957 0.30 0.028], ...
+    'String', '', 'HorizontalAlignment', 'left', 'BackgroundColor', bg);
+hCur = uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.48 0.928 0.30 0.028], ...
+    'String', '', 'HorizontalAlignment', 'left', 'BackgroundColor', bg);
+hApply = uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+    'Position', [0.785 0.944 0.065 0.035], 'String', 'Apply optimal', 'Callback', @onApply);
+uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+    'Position', [0.855 0.944 0.05 0.035], 'String', 'Reset view', 'Callback', @(~, ~) resetView());
+uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+    'Position', [0.91 0.944 0.085 0.035], 'String', 'Save and Close', 'FontWeight', 'bold', ...
+    'Callback', @onSave);
+
+% -------------------------------------------------------------- axes
+posH = [0.06 0.48 0.87 0.43];
+posL = [0.06 0.23 0.87 0.22];
+posB = [0.06 0.07 0.87 0.12];
+
+% heatmap
+axH = axes(fig, 'Units', 'normalized', 'Position', posH);
+hold(axH, 'on');
+hImg = image(axH, 'XData', [1 N], 'YData', [1 N], 'CData', 0, 'CDataMapping', 'scaled', ...
+    'HitTest', 'off', 'PickableParts', 'none');
+axH.YDir = 'reverse';
+axH.Color = [0.75 0.75 0.75];      % shown where similarity is undefined (between trials)
+axH.Box = 'on';
+axH.Layer = 'top';
+axH.XTickLabel = {};
+colormap(axH, bpi_vik());
+ylabel(axH, 'frame');
+Vh = zeros(4*K, 2);
+for k = 1:K
+    Vh(4*k-3:4*k, :) = [tS(k) tS(k); tE(k) tS(k); tE(k) tE(k); tS(k) tE(k)];
+end
+patch(axH, 'Faces', reshape(1:4*K, 4, K)', 'Vertices', Vh, 'FaceColor', [0 0 0], ...
+    'FaceAlpha', 0.04, 'EdgeColor', [0 0 0], 'LineWidth', 0.75, ...
+    'HitTest', 'off', 'PickableParts', 'none');
+cb = colorbar(axH);
+cb.Position = [0.94 posH(2) 0.012 posH(4)];
+axH.Position = posH;
+cb.Label.Interpreter = 'none';
+
+% similarity traces
+axL = axes(fig, 'Units', 'normalized', 'Position', posL);
+hold(axL, 'on');
+axL.Box = 'on';
+stripsL = makeStrips(axL, 0, 1);
+hCons = plot(axL, x, nan(N, 1), 'Color', [0 0.35 0.9], 'LineWidth', 1, ...
+    'HitTest', 'off', 'PickableParts', 'none');
+hRef = plot(axL, x, nan(N, 1), 'Color', [0.85 0.33 0.10], 'LineWidth', 1, ...
+    'HitTest', 'off', 'PickableParts', 'none');
+hTh = plot(axL, [0.5 N+0.5], [NaN NaN], '--', 'Color', [0.8 0 0], 'LineWidth', 1.25, ...
+    'HitTest', 'off', 'PickableParts', 'none');
+legend(axL, [hCons hRef hTh], {'consecutive frames (diag+1)', 'vs. reference image', 'threshold'}, ...
+    'Location', 'northeast', 'Interpreter', 'none', 'AutoUpdate', 'off');
+axL.XTickLabel = {};
+ylabel(axL, 'similarity');
+
+% boolean labels
+axB = axes(fig, 'Units', 'normalized', 'Position', posB);
+hold(axB, 'on');
+axB.Box = 'on';
+if D.hasPre
+    yB = [-0.2 2.2];
+else
+    yB = [-0.2 1.1];
+end
+makeStrips(axB, yB(1), yB(2));
+xs = [x - 0.5; N + 0.5];
+preY = 1.1 + 0.9 * double(D.pre);
+hPre = stairs(axB, xs, [preY; preY(end)], 'Color', [0 0 0], 'LineWidth', 1);
+hInf = stairs(axB, xs, zeros(N+1, 1), 'Color', [0.8 0 0], 'LineWidth', 1);
+set([hPre hInf], 'HitTest', 'off', 'PickableParts', 'none');
+axB.YLim = yB;
+if D.hasPre
+    axB.YTick = [0.45 1.55];
+    axB.YTickLabel = {'inferred', 'pre-existing'};
+else
+    hPre.Visible = 'off';
+    axB.YTick = 0.45;
+    axB.YTickLabel = {'inferred'};
+end
+xlabel(axB, 'frame (concatenated trials)');
+
+allAx = [axH axL axB];
+for ax = allAx
+    try disableDefaultInteractivity(ax); catch, end
+    try ax.Toolbar.Visible = 'off'; catch, end
+end
+
+fig.WindowScrollWheelFcn = @onScroll;
+fig.WindowButtonDownFcn = @onDown;
+fig.WindowButtonMotionFcn = @onMove;
+fig.WindowButtonUpFcn = @onUp;
+
+% ------------------------------------------------------------- start
+setMetric(mi, opts.threshold);
+resetView();
+uiwait(fig);
+
+if ~saved
+    warning('badPeriodSelector:notSaved', 'Window closed without saving: nothing was written.');
+end
+
+
+    %% ------------------------------------------------- nested functions
+    function setMetric(i, th0)
+        m = metrics{i};
+        cur.metric = m;
+        cur.s = D.ref.(m);
+        cur.c = D.consec.(m);
+
+        if ~isfield(cache, m)
+            fig.Pointer = 'watch';
+            drawnow;
+            Dm = bpi_blockDisplayMatrix(D.files, m, D.nfr, D.offset, N, fbin);
+            v = Dm(isfinite(Dm));
+            if isempty(v)
+                lo = 0; hi = 1;
+            else
+                lo = double(min(v)); hi = double(max(v));
+            end
+            cache.(m) = struct('D', Dm, 'lo', lo, 'hi', hi);
+            fig.Pointer = 'arrow';
+        end
+        C = cache.(m);
+        M = size(C.D, 1);
+        xc = [(fbin + 1)/2, (M - 1)*fbin + (fbin + 1)/2];   % first/last bin centres
+        set(hImg, 'CData', C.D, 'XData', xc, 'YData', xc, 'AlphaData', double(isfinite(C.D)));
+        if fbin > 1
+            title(axH, sprintf('%s: frame x frame similarity (display: %d-frame bins)', m, fbin), 'Interpreter', 'none');
+        else
+            title(axH, sprintf('%s: frame x frame similarity', m), 'Interpreter', 'none');
+        end
+        cb.Label.String = m;
+
+        set(hCons, 'YData', cur.c);
+        set(hRef, 'YData', cur.s);
+        yv = [cur.c; cur.s];
+        yv = yv(isfinite(yv));
+        if isempty(yv)
+            cur.ylo = 0; cur.yhi = 1;
+        else
+            cur.ylo = min(yv); cur.yhi = max(yv);
+        end
+
+        sv = cur.s(isfinite(cur.s));
+        if isempty(sv)
+            smin = 0; smax = 1;
+        else
+            smin = min(sv); smax = max(sv);
+            if smin == smax
+                d = max(abs(smin), 1) * 1e-3;
+                smin = smin - d; smax = smax + d;
+            end
+        end
+        % keep Min < Max at every intermediate step
+        if smin >= hSlider.Max
+            set(hSlider, 'Max', smax, 'Min', smin, 'Value', (smin + smax)/2);
+        else
+            set(hSlider, 'Min', smin, 'Max', smax, 'Value', (smin + smax)/2);
+        end
+
+        if D.hasPre
+            [cur.opt, cur.optIoU, cur.optAcc] = bpi_optimalThreshold(cur.s, D.pre);
+            hOpt.String = sprintf('optimal threshold: %.6g   (IoU %.1f%%, accuracy %.1f%%)', ...
+                cur.opt, 100*cur.optIoU, 100*cur.optAcc);
+            if isfinite(cur.opt)
+                hApply.Enable = 'on';
+            else
+                hApply.Enable = 'off';
+            end
+        else
+            cur.opt = NaN; cur.optIoU = NaN; cur.optAcc = NaN;
+            hOpt.String = 'optimal threshold: n/a (no pre-existing bad periods)';
+            hApply.Enable = 'off';
+        end
+
+        if nargin < 2 || isempty(th0) || ~isfinite(th0(1))
+            th0 = lowQuantile(cur.s, 0.05);
+        end
+        setThreshold(th0(1));
+    end
+
+    function setThreshold(t)
+        if ~isfinite(t); return; end
+        cur.th = t;
+        hSlider.Value = min(max(t, hSlider.Min), hSlider.Max);
+        hEdit.String = sprintf('%.6g', t);
+
+        % diverging colormap centred on the threshold
+        C = cache.(cur.metric);
+        r = max(C.hi - t, t - C.lo);
+        if ~(r > 0); r = max(abs(t), 1) * 1e-6; end
+        axH.CLim = [t - r, t + r];
+
+        % threshold line and y-range
+        hTh.YData = [t t];
+        lo = min(cur.ylo, t); hi = max(cur.yhi, t);
+        pad = 0.05 * (hi - lo);
+        if ~(pad > 0); pad = max(abs(hi), 1) * 0.05; end
+        axL.YLim = [lo - pad, hi + pad];
+        updateStrips(stripsL, axL.YLim(1), axL.YLim(2));
+
+        % labels
+        cur.inferred = ~(cur.s >= t);
+        hInf.YData = 0.9 * double([cur.inferred; cur.inferred(end)]);
+        nb = nnz(cur.inferred);
+        str = sprintf('flagged: %d / %d frames (%.1f%%)', nb, N, 100*nb/N);
+        if D.hasPre
+            [iou, acc] = bpi_labelAgreement(cur.inferred, D.pre);
+            str = sprintf('%s  |  vs. pre-existing: IoU %.1f%%, accuracy %.1f%%', str, 100*iou, 100*acc);
+        end
+        hCur.String = str;
+    end
+
+    function onMetric(src, ~)
+        setMetric(src.Value);
+    end
+
+    function onSlider(src, ~)
+        setThreshold(src.Value);
+    end
+
+    function onEdit(src, ~)
+        v = str2double(src.String);
+        if isfinite(v)
+            setThreshold(v);
+        else
+            src.String = sprintf('%.6g', cur.th);
+        end
+    end
+
+    function onApply(~, ~)
+        if isfinite(cur.opt)
+            setThreshold(cur.opt);
+        end
+    end
+
+    % ---------------------------------------------------- navigation
+    function setX(xl)
+        lims = [0.5, N + 0.5];
+        wdt = min(max(xl(2) - xl(1), min(10, N)), lims(2) - lims(1));
+        c = (xl(1) + xl(2)) / 2;
+        xl = c + [-wdt wdt] / 2;
+        if xl(1) < lims(1); xl = xl + (lims(1) - xl(1)); end
+        if xl(2) > lims(2); xl = xl - (xl(2) - lims(2)); end
+        set(allAx, 'XLim', xl);
+        axH.YLim = xl;
+    end
+
+    function resetView()
+        setX([0.5, N + 0.5]);
+    end
+
+    function [ax, p] = axUnderPointer()
+        ax = [];
+        p = [];
+        cp = fig.CurrentPoint;
+        for a = allAx
+            pa = getpixelposition(a);
+            if cp(1) >= pa(1) && cp(1) <= pa(1) + pa(3) && cp(2) >= pa(2) && cp(2) <= pa(2) + pa(4)
+                ax = a;
+                p = pa;
+                return
+            end
+        end
+    end
+
+    function onScroll(~, evt)
+        [ax, p] = axUnderPointer();
+        if isempty(ax); return; end
+        xl = axL.XLim;
+        cx = xl(1) + (fig.CurrentPoint(1) - p(1)) / p(3) * (xl(2) - xl(1));   % data x under cursor
+        factor = 1.25 ^ evt.VerticalScrollCount;                              % scroll down = zoom out
+        setX(cx + (xl - cx) * factor);
+    end
+
+    function onDown(~, ~)
+        [ax, p] = axUnderPointer();
+        if isempty(ax); return; end
+        switch fig.SelectionType
+            case 'open'
+                drag.active = false;
+                resetView();
+            case 'normal'
+                drag.active = true;
+                drag.x0 = fig.CurrentPoint(1);
+                drag.xl0 = axL.XLim;
+                drag.wpix = p(3);
+        end
+    end
+
+    function onMove(~, ~)
+        if ~drag.active; return; end
+        dx = fig.CurrentPoint(1) - drag.x0;
+        setX(drag.xl0 - dx / drag.wpix * (drag.xl0(2) - drag.xl0(1)));
+    end
+
+    function onUp(~, ~)
+        drag.active = false;
+    end
+
+    function h = makeStrips(ax, ylo, yhi)
+        % transparent boxes over each trial's frame range (alternating shade)
+        h = gobjects(0);
+        alphas = [0.10 0.03];
+        for par = 1:2
+            ks = find(mod((1:K)' - 1, 2) == par - 1);
+            if isempty(ks); continue; end
+            n = numel(ks);
+            V = zeros(4*n, 2);
+            for j = 1:n
+                k = ks(j);
+                V(4*j-3:4*j, :) = [tS(k) ylo; tE(k) ylo; tE(k) yhi; tS(k) yhi];
+            end
+            h(end+1) = patch(ax, 'Faces', reshape(1:4*n, 4, n)', 'Vertices', V, ...
+                'FaceColor', [0.4 0.4 0.4], 'FaceAlpha', alphas(par), ...
+                'EdgeColor', [0.3 0.3 0.3], 'LineWidth', 0.5, ...
+                'HitTest', 'off', 'PickableParts', 'none'); %#ok<AGROW>
+        end
+    end
+
+    function updateStrips(h, ylo, yhi)
+        for j = 1:numel(h)
+            V = h(j).Vertices;
+            V(1:4:end, 2) = ylo;
+            V(2:4:end, 2) = ylo;
+            V(3:4:end, 2) = yhi;
+            V(4:4:end, 2) = yhi;
+            h(j).Vertices = V;
+        end
+    end
+
+    % ---------------------------------------------------------- save
+    function onSave(~, ~)
+        try
+            res = buildResult();
+            p = fileparts(outfile);
+            if ~isempty(p) && ~isfolder(p)
+                mkdir(p);
+            end
+            robust_io('save', outfile, struct('badperiod_selection', res));
+            fprintf('badPeriodSelector: saved selection (%s, threshold %.6g, %d bad frames) to %s\n', ...
+                res.metric, res.threshold, nnz(res.isbadframe), outfile);
+        catch ME
+            errordlg(sprintf('Saving failed:\n%s', ME.message), 'Bad period selector');
+            return
+        end
+        selection = res;
+        isbadframe = res.isbadframe;
+        saved = true;
+        delete(fig);
+    end
+
+    function res = buildResult()
+        m = cur.metric;
+        res = struct();
+        res.metric = m;
+        res.threshold = cur.th;
+        res.rule = 'isbadframe = ~(ref_similarity >= threshold): similarity to the reference image below threshold, or undefined';
+        res.optimal_threshold = cur.opt;
+        res.optimal_iou = cur.optIoU;
+        res.optimal_accuracy = cur.optAcc;
+        if D.hasPre
+            [res.iou_at_threshold, res.accuracy_at_threshold] = bpi_labelAgreement(cur.inferred, D.pre);
+        else
+            res.iou_at_threshold = NaN;
+            res.accuracy_at_threshold = NaN;
+        end
+        res.isbadframe = cur.inferred;
+        res.isbadframe_preexisting = D.pre;
+        res.trial_offsets = D.offset;
+        res.n_frames = N;
+        res.frameQC_files = D.files;
+        res.created = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss'));
+
+        tc = cell(K, 1);
+        for k = 1:K
+            idx = D.offset(k) + (1:D.nfr(k))';
+            q = D.qc{k};
+            t = struct();
+            t.source_file = '';
+            if isfield(q, 'source_file'); t.source_file = q.source_file; end
+            t.frameQC_file = D.files{k};
+            t.trial_num = D.trial_num(k);
+            t.nfr = D.nfr(k);
+            t.consecutive_similarity = D.consec.(m)(idx);
+            t.ref_similarity = D.ref.(m)(idx);
+            t.consecutive_similarity_all = struct();
+            t.ref_similarity_all = struct();
+            for j = 1:numel(metrics)
+                t.consecutive_similarity_all.(metrics{j}) = D.consec.(metrics{j})(idx);
+                t.ref_similarity_all.(metrics{j}) = D.ref.(metrics{j})(idx);
+            end
+            t.badperiods_preexisting = q.badperiods;
+            t.isbadframe_preexisting = D.pre(idx);
+            t.isbadframe_inferred = cur.inferred(idx);
+            t.badperiods_inferred = bpi_maskToPeriods(t.isbadframe_inferred, D.trial_num(k));
+            t.frameQC_params = struct();
+            if isfield(q, 'params'); t.frameQC_params = q.params; end
+            tc{k} = t;
+        end
+        res.trials = vertcat(tc{:});
+    end
+end
+
+
+%% ================================================== local helpers
+function v = lowQuantile(s, q)
+% q-th lowest value among the finite entries of s (no interpolation)
+v = sort(s(isfinite(s)));
+if isempty(v)
+    v = 0;
+else
+    v = v(max(1, ceil(q * numel(v))));
+end
+end
