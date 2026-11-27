@@ -58,12 +58,29 @@ classdef Subject
                 strcat('*.',loc.datafile_ext)));
 
             % order by trial number
-            n = [];
+            n = nan(numel(files),1);
             for i_f = 1:numel(files)
                 file = files(i_f);
                 fspecs = getFileNameSpecs(file.name);
-                n = [n;fspecs.trial_num];
+                if isnumeric(fspecs.trial_num) && isscalar(fspecs.trial_num)
+                    n(i_f) = fspecs.trial_num;
+                end
             end
+
+            % drop files whose name does not yield a trial number (they
+            % would otherwise shift the file <-> trial number mapping)
+            unparsed = isnan(n);
+            if any(unparsed)
+                warning(['Trial number could not be parsed from the following ' ...
+                    'files, which are ignored:\n%s'], strjoin({files(unparsed).name},'\n'))
+                files(unparsed) = [];
+                n(unparsed) = [];
+            end
+            if isempty(files)
+                error('No valid *.%s trial files found in: %s', loc.datafile_ext, ...
+                    fullfiletol(loc.general_datapath, relative_pathin))
+            end
+
             min_trialnum = min(n); n=n-min_trialnum+1;
             [~,idx] = sort(n); trialnum = n(idx);
             files = files(idx);
@@ -255,7 +272,11 @@ classdef Subject
         % Method to set the imaging info
         function obj = setImagingInfo(obj)
             str = obj.singletrial_meta{1}.path.date;
-            mydate = datestr(datenum(str ,'yyyymmdd'),'dd/mm/yyyy');
+            if numel(str) == 6 % file names carry the date as yymmdd
+                mydate = datestr(datenum(str ,'yymmdd'),'dd/mm/yyyy');
+            else
+                mydate = datestr(datenum(str ,'yyyymmdd'),'dd/mm/yyyy');
+            end
             obj.imaging_date = mydate;
 
             fspecs = getFileNameSpecs(obj.filelist(1).name);
@@ -335,8 +356,12 @@ classdef Subject
                 end
 
                 % retrieve badperiods for this trial
-                idx = obj.badperiods(:,1) == i_f;
-                thismovie.badperiods = obj.badperiods(idx,:);
+                if isempty(obj.badperiods)
+                    thismovie.badperiods = [];
+                else
+                    idx = obj.badperiods(:,1) == i_f;
+                    thismovie.badperiods = obj.badperiods(idx,:);
+                end
                 
                 thismovie.save(sourcedir,'mat')
             end
