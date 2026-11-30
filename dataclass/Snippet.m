@@ -107,6 +107,7 @@ classdef Snippet < Movie
                 newpath char = pwd
                 type char = 'mat'
                 newfname char = ''
+                auto_overwrite logical = false
             end
             type = char(type);
 
@@ -135,7 +136,7 @@ classdef Snippet < Movie
             end
 
             % run inherited save function
-            FileOut = save@Movie(obj, newpath, type);
+            FileOut = save@Movie(obj, newpath, type, '', auto_overwrite);
         end
     end
 end
