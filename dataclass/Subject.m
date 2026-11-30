@@ -335,8 +335,10 @@ classdef Subject
                 end
 
                 % retrieve badperiods for this trial
-                idx = obj.badperiods(:,1) == i_f;
-                thismovie.badperiods = obj.badperiods(idx,:);
+                if ~isempty(obj.badperiods)
+                    idx = obj.badperiods(:,1) == i_f;
+                    thismovie.badperiods = obj.badperiods(idx,:);
+                end
                 
                 thismovie.save(sourcedir,'mat')
             end
