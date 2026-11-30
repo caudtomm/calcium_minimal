@@ -1,0 +1,258 @@
+function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
+%RUNBADPERIODINFERENCE  frameQC on all trials of a folder + bad period selection GUI.
+%
+%   [isbadframe, selection] = runBadPeriodInference(datadir)
+%   [isbadframe, selection] = runBadPeriodInference(datadir, Name, Value, ...)
+%
+%   1. Finds the movies in datadir matching 'pattern':
+%        .mat         files containing a variable 'movie' (Movie object),
+%                     loaded as saved (movie.badperiods is kept);
+%        .tif / .tiff stacks, loaded with Movie(filename) (no pre-existing
+%                     bad periods; trial number parsed from the file name).
+%      Other files are skipped.
+%   2. Runs frameQC on each of them in a parfor loop and writes
+%      <qc_dir>/<movie file name><flag>.mat. Files that already exist are
+%      only read, unless force_overwrite is true.
+%   3. Opens badPeriodSelector on all frameQC outputs (concatenated
+%      trials). 'Save and Close' writes ONE common output file (outfile).
+%
+% NAME-VALUE OPTIONS
+%   smoothing       : temporal movmean window passed to frameQC (default 1).
+%   force_overwrite : recompute frameQC outputs that already exist (default false).
+%   qc_dir          : folder for the frameQC outputs (default <datadir>/frameQC).
+%   outfile         : common output file (default <datadir>/badPeriodSelection.mat).
+%   pattern         : file pattern(s) for the movies, char or cellstr
+%                     (default '*.mat'; e.g. '*.tif' or {'*.tif','*.tiff'}).
+%                     Movies must have unique file names (without extension),
+%                     since this name determines the frameQC output file.
+%   flag            : frameQC filename suffix (default '_frameQC').
+%   use_parallel    : use parfor workers (default true). With false, or if
+%                     the Parallel Computing Toolbox is unavailable, the
+%                     loop runs serially.
+%   reference_img, metrics, border_px, spatial_bin, gradient_sigma,
+%   min_valid_frac  : passed to frameQC (see frameQC).
+%   max_display, metric, threshold : passed to badPeriodSelector.
+%
+% OUTPUTS
+%   see badPeriodSelector. Empty if the GUI is closed without saving.
+%
+% Note: each worker holds one full movie (as double) plus its similarity
+% matrices in memory. Reduce the number of workers or use spatial_bin if
+% memory is limited.
+%
+% See also FRAMEQC, BADPERIODSELECTOR.
+arguments
+    datadir char
+    opts.smoothing (1,1) double {mustBeInteger, mustBePositive} = 1
+    opts.force_overwrite (1,1) logical = false
+    opts.qc_dir char = ''
+    opts.outfile char = ''
+    opts.pattern = '*.mat'
+    opts.flag char = '_frameQC'
+    opts.use_parallel (1,1) logical = true
+    opts.reference_img double = []
+    opts.metrics = bpi_metricNames()
+    opts.border_px (1,1) double {mustBeInteger, mustBeNonnegative} = 0
+    opts.spatial_bin (1,1) double {mustBeInteger, mustBePositive} = 1
+    opts.gradient_sigma (1,1) double {mustBeNonnegative} = 1
+    opts.min_valid_frac (1,1) double = 0.5
+    opts.max_display (1,1) double {mustBeInteger, mustBePositive} = 2500
+    opts.metric char = ''
+    opts.threshold double = []
+end
+
+if ~isfolder(datadir)
+    error('runBadPeriodInference:noDir', 'Folder not found: %s', datadir);
+end
+qcdir = opts.qc_dir;
+if isempty(qcdir)
+    qcdir = fullfile(datadir, 'frameQC');
+end
+if ~isfolder(qcdir)
+    mkdir(qcdir);
+end
+outfile = opts.outfile;
+if isempty(outfile)
+    outfile = fullfile(datadir, 'badPeriodSelection.mat');
+end
+metrics = cellstr(string(opts.metrics(:)'));
+
+% ------------------------------------------------------- find movies
+patterns = cellstr(string(opts.pattern(:)'));
+movfiles = {};
+for j = 1:numel(patterns)
+    d = dir(fullfile(datadir, patterns{j}));
+    d = d(~[d.isdir]);
+    movfiles = [movfiles; arrayfun(@(s) fullfile(s.folder, s.name), d(:), 'UniformOutput', false)]; %#ok<AGROW>
+end
+movfiles = unique(movfiles);     % sorted, without duplicates from overlapping patterns
+isUsable = false(numel(movfiles), 1);
+for i = 1:numel(movfiles)
+    switch movieFileType(movfiles{i})
+        case 'mat'
+            try
+                w = whos('-file', movfiles{i});
+                isUsable(i) = any(strcmp({w.name}, 'movie'));
+            catch
+                isUsable(i) = false;
+            end
+        case 'tif'
+            isUsable(i) = true;
+    end
+end
+if any(~isUsable)
+    fprintf('Skipping %d file(s) that are neither .mat with a ''movie'' variable nor .tif/.tiff.\n', ...
+        nnz(~isUsable));
+end
+movfiles = movfiles(isUsable);
+if isempty(movfiles)
+    error('runBadPeriodInference:noMovies', ...
+        'No movies (.mat with a ''movie'' variable, or .tif/.tiff) in %s matching %s.', ...
+        datadir, strjoin(patterns, ', '));
+end
+nmov = numel(movfiles);
+
+stems = cell(nmov, 1);
+qcfiles = cell(nmov, 1);
+for i = 1:nmov
+    [~, stems{i}] = fileparts(movfiles{i});
+    qcfiles{i} = fullfile(qcdir, [stems{i} opts.flag '.mat']);
+end
+[ustems, ~, ic] = unique(stems);
+dup = accumarray(ic, 1) > 1;
+if any(dup)
+    error('runBadPeriodInference:duplicateNames', ...
+        ['Several movies share the same file name (e.g. a .mat and a .tif of the same trial): %s.\n' ...
+         'Restrict ''pattern'' so that each trial is matched once.'], strjoin(ustems(dup), ', '));
+end
+
+% ------------------------------------------- decide what to (re)compute
+todo = true(nmov, 1);
+if ~opts.force_overwrite
+    for i = 1:nmov
+        if ~isfile(qcfiles{i}); continue; end
+        try
+            s = load(qcfiles{i}, 'qc');
+            todo(i) = false;
+            diffs = paramDifferences(s.qc, opts, metrics);
+            if ~isempty(diffs)
+                warning('runBadPeriodInference:paramMismatch', ...
+                    'Existing %s was computed with different settings (%s). Using it anyway; set force_overwrite=true to recompute.', ...
+                    qcfiles{i}, strjoin(diffs, ', '));
+            end
+        catch
+            fprintf('Unreadable frameQC file, recomputing: %s\n', qcfiles{i});
+        end
+    end
+end
+fprintf('runBadPeriodInference: %d movie(s), %d to compute, %d existing frameQC file(s) reused.\n', ...
+    nmov, nnz(todo), nnz(~todo));
+
+% ---------------------------------------------------------- frameQC
+qcargs = {'reference_img', opts.reference_img, 'metrics', metrics, ...
+    'border_px', opts.border_px, 'spatial_bin', opts.spatial_bin, ...
+    'gradient_sigma', opts.gradient_sigma, 'min_valid_frac', opts.min_valid_frac, ...
+    'flag', opts.flag, 'outdir', qcdir, 'save_output', true};
+sm = opts.smoothing;
+idx = find(todo);
+ntodo = numel(idx);
+tmov = movfiles(idx);
+tstem = stems(idx);
+errs = cell(ntodo, 1);
+
+nworkers = 0;     % 0 = serial execution of the parfor loop
+if opts.use_parallel && ntodo > 1
+    try
+        pool = gcp();
+        if ~isempty(pool)
+            nworkers = pool.NumWorkers;
+        end
+    catch ME
+        fprintf('No parallel pool available (%s): running serially.\n', ME.message);
+    end
+end
+
+parfor (i = 1:ntodo, nworkers)
+    errs{i} = qcOneFile(tmov{i}, tstem{i}, sm, qcargs);
+end
+
+failed = false(nmov, 1);
+for j = 1:ntodo
+    if ~isempty(errs{j})
+        failed(idx(j)) = true;
+        warning('runBadPeriodInference:qcFailed', 'frameQC failed: %s', errs{j});
+    end
+end
+
+usable = ~failed & cellfun(@isfile, qcfiles);
+if ~any(usable)
+    error('runBadPeriodInference:noQC', 'No frameQC output available.');
+end
+if any(~usable)
+    warning('runBadPeriodInference:excluded', '%d trial(s) excluded from the selection (frameQC failed).', ...
+        nnz(~usable));
+end
+
+% -------------------------------------------------------------- GUI
+[isbadframe, selection] = badPeriodSelector(qcfiles(usable), 'outfile', outfile, ...
+    'flag', opts.flag, 'max_display', opts.max_display, ...
+    'metric', opts.metric, 'threshold', opts.threshold);
+end
+
+
+%% ===================================================== local functions
+function err = qcOneFile(movfile, stem, smoothing, qcargs)
+% run frameQC on one movie file; returns '' on success, else the error text
+err = '';
+try
+    switch movieFileType(movfile)
+        case 'mat'
+            % load the saved object: Movie(<.mat>) would drop movie.badperiods
+            s = robust_io('load', movfile, 'movie');
+            movie = s.movie;
+            s = []; %#ok<NASGU>  free memory
+        case 'tif'
+            movie = Movie(movfile);
+        otherwise
+            error('runBadPeriodInference:fileType', 'Unsupported movie file type.');
+    end
+    out = frameQC(movie, smoothing, qcargs{:}, 'source_file', movfile, 'fname', stem); %#ok<NASGU>
+catch ME
+    err = sprintf('%s: %s', movfile, ME.message);
+end
+end
+
+function t = movieFileType(f)
+% 'mat', 'tif' or '' (unsupported), from the file extension (case-insensitive)
+[~, ~, ext] = fileparts(f);
+switch lower(ext)
+    case '.mat'
+        t = 'mat';
+    case {'.tif', '.tiff'}
+        t = 'tif';
+    otherwise
+        t = '';
+end
+end
+
+function diffs = paramDifferences(qc, opts, metrics)
+% names of the settings that differ between an existing qc and the request
+diffs = {};
+if ~isfield(qc, 'params') || ~isfield(qc, 'metrics')
+    diffs = {'unknown settings'};
+    return
+end
+p = qc.params;
+names = {'smoothing', 'border_px', 'spatial_bin', 'gradient_sigma', 'min_valid_frac'};
+for i = 1:numel(names)
+    if ~isfield(p, names{i}) || ~isequal(p.(names{i}), opts.(names{i}))
+        diffs{end+1} = names{i}; %#ok<AGROW>
+    end
+end
+if ~isfield(p, 'reference_supplied') || p.reference_supplied ~= ~isempty(opts.reference_img)
+    diffs{end+1} = 'reference_img';
+end
+if ~all(ismember(metrics, cellstr(qc.metrics)))
+    diffs{end+1} = 'metrics';
+end
+end
