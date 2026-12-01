@@ -860,6 +860,13 @@ for i = 1:nsubjects
     base_raster{i} = B;
 end
 
+hf = figure;
+C = [];
+for i = 1:nsubjects
+    C(:,:,i) = squareform(pdist(base_raster{i},'correlation'));
+end
+imagesc(mean(C,3,'omitmissing'))
+
 % all fish side by side
 hf = figure('Color',cfg.bgcol);
 tl = tiledlayout('flow','TileSpacing','compact','Padding','compact');
@@ -895,6 +902,62 @@ ylabel('Trial #')
 cfg.setFigure
 cfg.saveFigure(gcf,sprintf('naive baseline raster over trials fish%d', fishid), saveType)
 cfg = v.plotConfig;
+v.dataFilter = dft;
+
+%% raster baseline over trials: cells sorted by relative activity on a given trial
+
+sort_trial = 35; % trial whose relative baseline activity sets the cell order
+normalize = false; % scale each cell to its max across trials (else raw iFR)
+v.dataFilter = dft;
+v.dataFilter.subjectGroup = {'naïve'};
+v.dataFilter.stims_allowed = 'all trials';
+v.dataFilter.trial_sorting = 'chronological';
+v.dataFilter.interval = [-22 -2]; % pre-stimulus baseline
+[~,base_fr,labs] = ModeSelector(v).extract;
+
+% avg baseline vector per trial -> [trials x N], cells sorted (descending) by
+% their activity on sort_trial relative to their own max across trials
+nsubjects = numel(base_fr);
+base_raster_rel = cell(nsubjects,1);
+for i = 1:nsubjects
+    B = squeeze(mean(base_fr{i},1,'omitmissing'))'; % [trials x N]
+    rel = B(min(sort_trial,size(B,1)),:);%./max(B,[],1,'omitmissing'); % [1 x N]
+    rel(~isfinite(rel)) = -inf; % silent / undefined cells go last
+    [~,idx] = sort(rel,'descend');
+    B = B(:,idx);
+    if normalize
+        B = B./max(B,[],1,'omitmissing');
+    end
+    base_raster_rel{i} = B;
+end
+
+% all fish side by side
+hf = figure('Color',cfg.bgcol);
+tl = tiledlayout('flow','TileSpacing','compact','Padding','compact');
+for i = 1:nsubjects
+    nexttile
+    imagesc(nanzscore(base_raster_rel{i},[],2)')
+    caxis([-2 2])
+    colormap('vik')
+    title(sprintf('fish #%d', i), 'Color', cfg.textcol)
+    xticks([]); yticks([])
+end
+ylabel(tl,sprintf('Cell # (sorted by relative activity on trial %d)', sort_trial))
+xlabel(tl,'Trial #')
+
+% single fish
+fishid = 13;
+hf = figure;
+imagesc(nanzscore(base_raster_rel{fishid},[],2)')
+caxis([-2 2])
+colorbar off
+axis square
+xlabel(sprintf('Cell # (sorted by relative activity on trial %d)', sort_trial))
+ylabel('Trial #')
+
+cfg.setFigure
+% cfg.saveFigure(gcf,sprintf('naive baseline raster over trials sorted by trial%d fish%d', sort_trial, fishid), saveType)
+% cfg = v.plotConfig;
 v.dataFilter = dft;
 
 

@@ -375,7 +375,7 @@ classdef Subject
             end
         end
 
-        function saveTrialAvgs(obj, thispath)
+        function saveTrialAvgs(obj, thispath, overwrite)
             arguments
                 obj 
                 thispath char = ''
@@ -431,7 +431,7 @@ classdef Subject
 
         end
 
-        function reference_image = retrieve_ref_img(obj,input_folder, do_save)
+        function reference_image = retrieve_ref_img(obj,input_folder,do_save,overwrite)
             arguments
                 obj
                 input_folder char

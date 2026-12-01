@@ -101,7 +101,7 @@ classdef Snippet < Movie
         end
 
         % save method (##store the output path to obj.path)
-        function FileOut = save(obj, newpath, type, newfname)
+        function FileOut = save(obj, newpath, type, newfname, auto_overwrite)
             arguments
                 obj
                 newpath char = pwd
