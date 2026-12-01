@@ -29,10 +29,10 @@ classdef Preprocessing
         function obj = tail_sequence(obj,destinationFolder)
             
             % save anatomy images for each trial
-            obj.sj.saveTrialAvgs(destinationFolder);
+            obj.sj.saveTrialAvgs(destinationFolder,obj.autosave);
             % save anatomical reference, based on the results of this
             % method
-            obj.sj.retrieve_ref_img(destinationFolder,true);
+            obj.sj.retrieve_ref_img(destinationFolder,true,obj.autosave);
             % save a side-by-side subsampled avi movie of the results for
             % all the trials, for easy superficial visual inspection
             RegistrationViewer(obj.sj,destinationFolder). ...

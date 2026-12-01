@@ -556,7 +556,7 @@ function [stack,scanimage_meta,path,meta] = readSource(src)
                     if isprop(movie,'nfr') && ~isempty(movie.nfr), meta.nfr = movie.nfr; end
                 catch
                 end
-            elseif endsWith(src,'.tif') || endsWith(src,'.tiff')
+            elseif endsWith(src,{'.tif','.tiff'},'IgnoreCase',true)
                 [stack, scanimage_meta] = loadTiffStack(src);
                 stack = double(stack);
                 try
@@ -564,11 +564,14 @@ function [stack,scanimage_meta,path,meta] = readSource(src)
                 catch
                 end
                 path = getFileNameSpecs(src);
-            elseif endsWith(src,'.avi')
+            elseif endsWith(src,'.avi','IgnoreCase',true)
                 [stack, meta] = ingestAvi(src, 10); % GB limit for double
                 path = getFileNameSpecs(src);
+            else
+                error('Movie:readSource:unknownExt', ...
+                    'Unsupported file type: %s', src);
             end
-            if isempty(path.orig_fpath)
+            if isempty(path) || isempty(path.orig_fpath)
                 path.orig_fpath = pwd;
             end
         case {'double'}         % src : numeric matrix defining the movie

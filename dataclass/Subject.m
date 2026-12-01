@@ -398,19 +398,20 @@ classdef Subject
             end
         end
 
-        function saveTrialAvgs(obj, thispath)
+        function saveTrialAvgs(obj, thispath, overwrite)
             arguments
                 obj 
                 thispath char = ''
+                overwrite logical = false
             end
 
             % init vars
             outpath = 'trialavgs';
 
             images = obj.retrieve_trial_anatomies(thispath);
-        
+
             % save as a tif movie
-            Movie(images).save(outpath,'tif');
+            Movie(images).save(outpath,'tif','',overwrite);
 
             % save individually
             for i_img = 1:size(images,3)
@@ -418,7 +419,7 @@ classdef Subject
                 fname = obj.filelist(i_img).name;
                 if endsWith(fname,'.tif'); fname = extractBefore(fname,'.tif'); end
                 thisimg.path.fname = fname;
-                thisimg.save(fullfiletol(outpath),'tif');
+                thisimg.save(fullfiletol(outpath),'tif','',overwrite);
             end
         end
 
@@ -453,11 +454,12 @@ classdef Subject
 
         end
 
-        function reference_image = retrieve_ref_img(obj,input_folder, do_save)
+        function reference_image = retrieve_ref_img(obj,input_folder,do_save,overwrite)
             arguments
                 obj
                 input_folder char
                 do_save logical = false
+                overwrite logical = false
             end
 
             % specify output location
@@ -486,7 +488,7 @@ classdef Subject
             disp(['Saving to ... ', output_folder])
             if ~exist(output_folder,'dir'); mkdir(output_folder); end
             snip.path.fname = ['trial_', num2str(getFileNameSpecs(snip.path.fname).trial_num)];
-            snip.save(output_folder,'mat',snip.path.fname)       % Saving the whole Snippet
+            snip.save(output_folder,'mat',snip.path.fname,overwrite) % Saving the whole Snippet
             FileOut = fullfile(output_folder,[snip.path.fname, '.tif']);    % Saving the image as Tiff
             if exist(FileOut,'file'); delete(FileOut); end            
             saveastiff(reference_image,FileOut)

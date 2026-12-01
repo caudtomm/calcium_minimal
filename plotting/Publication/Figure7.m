@@ -82,8 +82,9 @@ cfg.saveFigure(gcf,'allgroups PC variance explained', saveType)
 
 %% plot PCA lines
 v.dataFilter = dft;
-v.dataFilter.subjectGroup = 'trained';
-v.dataFilter.stims_allowed = 'all stimuli';
+v.dataFilter.subjectGroup = 'naïve';
+% v.dataFilter.subjectIDs = {'TC_231230_TC0028_naive01_sxpDp_odorexp004_RPB3144501500AG'};
+v.dataFilter.stims_allowed = {'Arg'};
 % v.dataFilter.trial_sorting = 'chronological';
 v.dataFilter.interval = [.5 20];
 v.dataFilter.repetitions = 1:5;
@@ -94,15 +95,15 @@ cfg.useNatureColors = true;
 % v.dataFilter.mode_method = 'isolate';
 % v.dataFilter.mode_file = 'dpca_naive_BS.mat';
 
-[~,events,labs] = ModeSelector(v).extract;
+% [~,events,labs] = ModeSelector(v).extract;
 % events = filterEventsByScore(events,v,[.1 .9],'linear');
 
-% [~,odor_events,all_labs] = ModeSelector(v).extract;
-% L = height(odor_events{1});
-% v.dataFilter.interval = [-22 -2];
-% [~,base_events] = ModeSelector(v).extract;
-% base_events = cellfun(@(x) repmat(mean(x,1,'omitmissing'),L,1,1),base_events,'UniformOutput',false);
-% events = cellfun(@(x,y) y-x,base_events,odor_events,'UniformOutput',false);
+[~,odor_events,labs] = ModeSelector(v).extract;
+L = height(odor_events{1});
+v.dataFilter.interval = [-22 -2];
+[~,base_events] = ModeSelector(v).extract;
+base_events = cellfun(@(x) repmat(mean(x,1,'omitmissing'),L,1,1),base_events,'UniformOutput',false);
+events = cellfun(@(x,y) y-x,base_events,odor_events,'UniformOutput',false);
 
 proj = computeLDE(events,labs,'pooldata',true,'nans2zeros',true, 'method','pca');
 
@@ -120,18 +121,18 @@ end
 proj.embedding{1}.reduction = proj.embedding{1}.reduction(:,:,chrono_order);
 proj.labs{1} = labs_chrono{1};
 
-v.dataFilter.interval = [-22 -2];
-[~,base_events] = ModeSelector(v).extract;
-proj = computeLDE(base_events,labs,'pooldata',true,'nans2zeros',true, 'method','pca','loadings',proj);
+% v.dataFilter.interval = [-22 -2];
+% [~,base_events] = ModeSelector(v).extract;
+% proj = computeLDE(base_events,labs,'pooldata',true,'nans2zeros',true, 'method','pca','loadings',proj);
 
 figure; out = plotLDE(proj.embedding{1}.reduction(:,1:2,:),'trialNum',proj.labs{1},cfg, 'ldetype',proj.name, ...
-    'shownumbers',false,'showreplines',false); % plot
+    'shownumbers',false,'showreplines',true); % plot
 xlabel('PC 1'); ylabel('PC 2');
 legend off
 cfg.setLines = false;
 cfg.figSize = 'small';
 cfg.setFigure;
-cfg.saveFigure(gcf,'trained PCA 2d trialNum BS overlay', saveType)
+cfg.saveFigure(gcf,'naive singlefish PCA 2d BS lines Arg', saveType)
 
 
 %% plot UMAP lines

@@ -12,11 +12,11 @@ p.autosave = true;
 
 %% create or load fish (autosaving never applies to subject creation)
 drive = '\\tachyon.fmi.ch\tachyon\';
-datafolder = 'groups\scratch\gfriedri\processed-data\250129_TC_invivoCaIMG_odorexp004_005';
+datafolder = 'groups\scratch\gfriedri\processed-data\261116_TC_badPeriodTest';
 
 % --------
-subjectID = 'TC_241213_TC0003_241209beh1B2_sxpDp_odorexp004_RPB3144501500AG';
-group = 'trained1';
+subjectID = 'TC_240105_TC0028_240101beh1b2_sxpDp_odorexp004_RPB3144501500AG';
+group = 'uncoupled';
 odordelay = 0;
 p = p.createSubject(subjectID,group,drive,datafolder,odordelay);
 
@@ -40,6 +40,9 @@ p = p.claheRawTrials;
 p = p.correctBidiScanningHisteq2Raw;
 
 %% registration
+
+% src = p.sj.locations.rawtrials;
+% p = p.updateSubject(src);
 
 % FOR TESTING
 % % can run anywhere
