@@ -340,15 +340,21 @@ classdef Subject
             end
             files = obj.filelist;
 
+            q = pplog('isquiet'); dq = [];
+            if q; pplog('start', numel(files), 'tif -> mat'); dq = pplog('queue'); end
+            nskipped = 0;
             parfor i_f = 1:numel(files)
+                if q; send(dq, 1); end
                 thisfilename = fullfiletol(sourcedir,files(i_f).name);
                 thismatfilename = fullfiletol(sourcedir,[extractBefore(files(i_f).name,'.'),'.mat']);
                 if exist(thismatfilename,'file')
-                    warning('Output file already found: skipped')
+                    nskipped = nskipped + 1;
+                    if ~q; warning('Output file already found: skipped'); end
                     continue
                 end
-                
-                thismovie = Movie(thisfilename);
+
+                pplog('quiet', q); % worker-side setting
+                thismovie = pplog('run', @() Movie(thisfilename));
 
                 % make sure the framerate is specified
                 if isempty(thismovie.fs)
@@ -364,6 +370,12 @@ classdef Subject
                 end
                 
                 thismovie.save(sourcedir,'mat')
+            end
+            if q
+                pplog('done');
+                if nskipped > 0
+                    fprintf('  %d/%d .mat files already existed (skipped)\n', nskipped, numel(files));
+                end
             end
         end
         
@@ -389,13 +401,17 @@ classdef Subject
                 filenames{end+1} = find_daughter_file(obj.filelist(i_file).name,'mat');
             end
 
+            q = pplog('isquiet'); dq = [];
+            if q; pplog('start', numel(filenames), 'local corr maps'); dq = pplog('queue'); end
             parfor i_file = 1:numel(filenames)
-                disp(filenames{i_file})
+                if ~q; disp(filenames{i_file}); end
                 % assumes that filenames refer to physiological Movie's
                 m = robust_io('load',filenames{i_file},'movie').movie;
                 M = m.stack(:,:,interval);
                 localCorr(:,:,i_file) = computeLocalCorrelationMap(M);
+                if q; send(dq, 1); end
             end
+            if q; pplog('done'); end
         end
 
         function saveTrialAvgs(obj, thispath, overwrite)
@@ -411,7 +427,7 @@ classdef Subject
             images = obj.retrieve_trial_anatomies(thispath);
 
             % save as a tif movie
-            Movie(images).save(outpath,'tif','',overwrite);
+            pplog('run', @() Movie(images).save(outpath,'tif','',overwrite));
 
             % save individually
             for i_img = 1:size(images,3)
@@ -419,7 +435,7 @@ classdef Subject
                 fname = obj.filelist(i_img).name;
                 if endsWith(fname,'.tif'); fname = extractBefore(fname,'.tif'); end
                 thisimg.path.fname = fname;
-                thisimg.save(fullfiletol(outpath),'tif','',overwrite);
+                pplog('run', @() thisimg.save(fullfiletol(outpath),'tif','',overwrite));
             end
         end
 
@@ -444,13 +460,17 @@ classdef Subject
             end
 
             % open each file and extract anatomy image
+            q = pplog('isquiet'); dq = [];
+            if q; pplog('start', ntrials, 'trial averages'); dq = pplog('queue'); end
             parfor i_file = 1:ntrials
-                disp(filenames{i_file})
-                
+                if ~q; disp(filenames{i_file}); end
+
                 % assumes that filenames refer to physiological Movie's
                 m = robust_io('load',filenames{i_file},'movie').movie;
                 anatomy(:,:,i_file) = m.timeavg;
+                if q; send(dq, 1); end
             end
+            if q; pplog('done'); end
 
         end
 

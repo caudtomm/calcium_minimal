@@ -125,10 +125,15 @@ classdef BatchProcess < Process
 
         function obj = run(obj)
             doapplyresults = obj.init.operation_precomputed;
+            quiet = pplog('isquiet');
             
             % Signal registration start
-            obj.disp_runheader()
-            if doapplyresults; disp('REAPPLYING PRECOMPUTED OPERATIONS TO A NEW DATASET'); end
+            if quiet
+                fprintf('  %s  (batch_%s)\n', obj.init.description, obj.hash);
+            else
+                obj.disp_runheader()
+                if doapplyresults; disp('REAPPLYING PRECOMPUTED OPERATIONS TO A NEW DATASET'); end
+            end
 
             obj.Processor.init.batch_run = true;
             % initialize list of files, process,  ...
@@ -145,49 +150,13 @@ classdef BatchProcess < Process
             mkdir(outpath_inits);
 
             % call specific process FOR each file;
+            pplog('start', nData, 'files');
             for idx = 1:nData 
-                data = obj.loadData(fullfiletol(obj.DataPath, obj.DataList{idx}));
-                fields = fieldnames(data);
-                data = data.(fields{1});
-                try
-                    disp([data.path.fname,'.mat'])
-                catch
-                    disp(['item #',num2str(idx)])
-                end
-                
-                % load data into processor
-                obj.Processor = obj.Processor.resetHash;
-                obj.Processor = obj.loadProcessor(obj.Processor,data);
-                if doapplyresults
-                    obj.Processor.init.operation_precomputed = true;
-                    obj.Processor.init.orig_computeHash = obj.results{idx}.init.hash;
-                    obj.Processor.operation = obj.getPrecomputedOperation(idx);
-                end
-                
-                result = obj.Processor.run();  % Execute processing
-                if obj.init.keep_heavy_res_in_memory
-                    obj.results{idx} = result;
-                else
-                    obj.results{idx} = clearProperties(result,obj.Processor.heavyProperties);
-                end
-                
-                % save result to disk
-                result.data_processed.save(outpath,'mat') % always save results independently, 
-                % including inits, in a new subfolder of the data folder;
-                result.init.save(outpath_inits,'json')
-                save(getLight(result),outpath_inits); % internal save fun
-                if ~obj.keepOperationsInMemory
-                    % operation is now persisted in inits/<hash>.mat
-                    obj.results{idx}.operation = [];
-                end
-                obj.init.subHash{end+1} = result.hash;
-                clear result % free warp/movie before loading the next trial
-
-                obj.init.subHash = obj.init.subHash(:); % make vertical
-                
-                % do this for each iteration to save memory!
-                obj = getLight(obj,true);
+                % in quiet mode, all console output of this item is captured
+                obj = pplog('run', @() obj.processItem(idx, doapplyresults, outpath, outpath_inits));
+                pplog('tick');
             end
+            pplog('done');
             
             obj.InitsPath = absPath(outpath_inits);
 
@@ -196,8 +165,53 @@ classdef BatchProcess < Process
             if ~obj.keepOperationsInMemory && isprop(obj.Processor,'operation')
                 obj.Processor.operation = []; % last trial's operation, already on disk
             end
-            save(getLight(obj,true),outpath); % internal save fun
+            pplog('run', @() save(getLight(obj,true),outpath)); % internal save fun
         end        
+
+        function obj = processItem(obj, idx, doapplyresults, outpath, outpath_inits)
+            % load, process and save item idx of obj.DataList
+            data = obj.loadData(fullfiletol(obj.DataPath, obj.DataList{idx}));
+            fields = fieldnames(data);
+            data = data.(fields{1});
+            try
+                disp([data.path.fname,'.mat'])
+            catch
+                disp(['item #',num2str(idx)])
+            end
+            
+            % load data into processor
+            obj.Processor = obj.Processor.resetHash;
+            obj.Processor = obj.loadProcessor(obj.Processor,data);
+            clear data
+            if doapplyresults
+                obj.Processor.init.operation_precomputed = true;
+                obj.Processor.init.orig_computeHash = obj.results{idx}.init.hash;
+                obj.Processor.operation = obj.getPrecomputedOperation(idx);
+            end
+            
+            result = obj.Processor.run();  % Execute processing
+            if obj.init.keep_heavy_res_in_memory
+                obj.results{idx} = result;
+            else
+                obj.results{idx} = clearProperties(result,obj.Processor.heavyProperties);
+            end
+            
+            % save result to disk
+            result.data_processed.save(outpath,'mat') % always save results independently, 
+            % including inits, in a new subfolder of the data folder;
+            result.init.save(outpath_inits,'json')
+            save(getLight(result),outpath_inits); % internal save fun
+            if ~obj.keepOperationsInMemory
+                % operation is now persisted in inits/<hash>.mat
+                obj.results{idx}.operation = [];
+            end
+            obj.init.subHash{end+1} = result.hash;
+            obj.init.subHash = obj.init.subHash(:); % make vertical
+            clear result % free warp/movie before loading the next trial
+            
+            % do this for each iteration to save memory!
+            obj = getLight(obj,true);
+        end
 
         function obj = applyresults(obj,newdatapath)
             arguments

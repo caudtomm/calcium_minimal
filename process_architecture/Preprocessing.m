@@ -3,6 +3,7 @@ classdef Preprocessing
         sj Subject
         autosave logical = false
         pl logical = true % whether to plot stuff
+        verbose logical = true % false: only stage headers, progress bars and warnings
     end
 
     methods (Static)
@@ -27,16 +28,25 @@ classdef Preprocessing
 
     methods (Access = protected)
         function obj = tail_sequence(obj,destinationFolder)
-            
+
             % save anatomy images for each trial
+            pplog('stage','  trial averages (%s)', destinationFolder);
             obj.sj.saveTrialAvgs(destinationFolder,obj.autosave);
             % save anatomical reference, based on the results of this
             % method
-            obj.sj.retrieve_ref_img(destinationFolder,true,obj.autosave);
+            pplog('stage','  reference image');
+            pplog('run', @() obj.sj.retrieve_ref_img(destinationFolder,true,obj.autosave));
             % save a side-by-side subsampled avi movie of the results for
             % all the trials, for easy superficial visual inspection
-            RegistrationViewer(obj.sj,destinationFolder). ...
-                subsampledMovieCollage.save('','avi','sidebyside');
+            pplog('stage','  overview movie (sidebyside.avi)');
+            pplog('run', @() RegistrationViewer(obj.sj,destinationFolder). ...
+                subsampledMovieCollage.save('','avi','sidebyside'));
+        end
+
+        function stage(obj, fmt, varargin)
+            % announce a processing stage; applies obj.verbose
+            pplog('quiet', ~obj.verbose);
+            pplog('stage', fmt, varargin{:});
         end
     end
 
@@ -50,6 +60,7 @@ classdef Preprocessing
                 obj 
                 loc char = obj.sj.locations.rawtrials_rigidreg
             end
+            obj.stage('Update subject anatomy/reference/local-corr from %s', loc);
 
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             
@@ -101,6 +112,7 @@ classdef Preprocessing
         end
     
         function [obj, b] = replaceBadPeriodsWithNans(obj)
+            obj.stage('Replace bad periods with NaNs');
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.orig_trials;
             
@@ -122,6 +134,7 @@ classdef Preprocessing
         end
 
         function [obj, b] = claheRawTrials(obj)
+            obj.stage('CLAHE raw trials');
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials;
             
@@ -159,6 +172,7 @@ classdef Preprocessing
         end
     
         function [obj, b] = removeMovieBaseline(obj)
+            obj.stage('Remove movie baseline');
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials_rigidreg;
 
@@ -188,6 +202,7 @@ classdef Preprocessing
         end
     
         function [obj, b] = correctBidiScanningHisteq(obj)
+            obj.stage('Bidirectional scan correction (CLAHE)');
             % prep histeq trial movies
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.histeqtrials;
@@ -224,6 +239,7 @@ classdef Preprocessing
 
         function [obj, b] = correctBidiScanningHisteq2Raw(obj)
             [obj, b] = correctBidiScanningHisteq(obj);
+            obj.stage('Bidirectional scan correction: apply to raw trials');
             
             % apply computed shifts to the raw data
             cd(fullfiletol(obj.sj.locations.subject_datapath))
@@ -251,6 +267,7 @@ classdef Preprocessing
         % FRAME-BY-FRAME REGISTRATION
 
         function [obj, b] = rigidregHisteq(obj)
+            obj.stage('Rigid registration (CLAHE)');
             % prep CLAHEd trials
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.histeqtrials;
@@ -280,6 +297,7 @@ classdef Preprocessing
     
         function [obj, b] = rigidregHisteq2Raw(obj)
             [obj, b] = obj.rigidregHisteq();
+            obj.stage('Rigid registration: apply CLAHE shifts to raw trials');
             
             % apply computed shifts to the raw data
             cd(fullfiletol(obj.sj.locations.subject_datapath))
@@ -302,6 +320,7 @@ classdef Preprocessing
         end
     
         function [obj, b] = rigidregRaw(obj)
+            obj.stage('Rigid registration (raw)');
             % prep CLAHEd trials
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials;
@@ -334,6 +353,7 @@ classdef Preprocessing
         end
 
         function [obj, b] = opticflowregRaw(obj)
+            obj.stage('Optic flow registration (raw)');
             % prep raw trials
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials;
@@ -371,6 +391,7 @@ classdef Preprocessing
         end
     
         function [obj, b] = opticflowregHisteq(obj)
+            obj.stage('Optic flow registration (CLAHE)');
             % prep raw trials
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.histeqtrials;
@@ -410,6 +431,7 @@ classdef Preprocessing
 
         function [obj, b] = opticflowHisteq2Raw(obj)
             [obj,b] = obj.opticflowregHisteq();
+            obj.stage('Optic flow registration: apply CLAHE warps to raw trials');
             
             % apply computed shifts to the raw data
             cd(fullfiletol(obj.sj.locations.subject_datapath))
@@ -456,6 +478,7 @@ classdef Preprocessing
         % _________________________________________________
         
         function [obj, b] = correctRegistrationResults(obj)
+            obj.stage('Registration correction');
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials_opticflowwarp_fromhisteq; % < path to pre-egistered movies
             sourcepath = obj.sj.locations.rawtrials; % < path to raw movies
@@ -523,6 +546,7 @@ classdef Preprocessing
                 obj 
                 idx double = []
             end
+            obj.stage('Subtract IC');
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials_opticflowwarp_fromhisteq_corrected;
 
@@ -653,6 +677,7 @@ classdef Preprocessing
                 outfolder char = pwd
                 do_save logical = true
             end
+            obj.stage('Extract calcium traces');
             loc = obj.sj.locations;
 
             % temporary

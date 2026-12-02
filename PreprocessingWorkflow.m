@@ -9,6 +9,7 @@ p = Preprocessing;
 
 %optional
 p.autosave = true;
+p.verbose = false; % only stage headers, progress bars and (deduplicated) warnings
 
 %% create or load fish (autosaving never applies to subject creation)
 drive = '\\tachyon.fmi.ch\tachyon\';
