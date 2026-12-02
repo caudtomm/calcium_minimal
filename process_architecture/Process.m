@@ -174,7 +174,7 @@ classdef (Abstract) Process
             for i_field = 1:numel(objfields)
                 fieldName = objfields{i_field};
                 if isSubclassOf(obj.(fieldName),'Process')
-                    try; obj.(fieldName) = getLight(obj.(propName)); end
+                    try; obj.(fieldName) = getLight(obj.(fieldName)); end
                 end
             end
 

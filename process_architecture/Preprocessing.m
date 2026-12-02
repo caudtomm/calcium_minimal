@@ -344,6 +344,7 @@ classdef Preprocessing
             b = BatchProcess(OpticFlowRegistration);
             b.init.description = "OpticFlow alignment of raw trials to the rigidreg reference image";
             b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.keepOperationsInMemory = false; % warps stay on disk in inits/<hash>.mat
             b = b.setDataPath(datapath);
             imgref = obj.sj.reference_img;
             b.Processor.reference_img=imgref;
@@ -358,6 +359,7 @@ classdef Preprocessing
             sourceFolder = fullfiletol(datapath, b.OutFolder);
             destinationFolder = obj.sj.locations.rawtrials_opticflowwarp;
             movedirTC(sourceFolder,destinationFolder)
+            b.InitsPath = fullfiletol(obj.sj.locations.subject_datapath, destinationFolder, 'inits');
 
             % save anatomy and visualization results to disk
             obj = obj.tail_sequence(destinationFolder);
@@ -379,6 +381,7 @@ classdef Preprocessing
             b = BatchProcess(OpticFlowRegistration);
             b.init.description = "OpticFlow alignment of raw trials to the rigidreg reference image";
             b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.keepOperationsInMemory = false; % warps stay on disk in inits/<hash>.mat
             b = b.setDataPath(datapath);
             imgref = obj.sj.loadReferenceImg(obj.sj.locations.references.histeq);
             b.Processor.reference_img=imgref;
@@ -393,6 +396,8 @@ classdef Preprocessing
             sourceFolder = fullfiletol(datapath, b.OutFolder);
             destinationFolder = obj.sj.locations.histeqtrials_opticflowwarp;
             movedirTC(sourceFolder,destinationFolder)
+            % warps now live here; opticflowHisteq2Raw reloads them from it
+            b.InitsPath = fullfiletol(obj.sj.locations.subject_datapath, destinationFolder, 'inits');
 
             % save anatomy and visualization results to disk
             obj = obj.tail_sequence(destinationFolder);
@@ -416,6 +421,7 @@ classdef Preprocessing
             sourceFolder = fullfiletol(datapath, b.OutFolder);
             destinationFolder = obj.sj.locations.rawtrials_opticflowwarp_fromhisteq;
             movedirTC(sourceFolder,destinationFolder)
+            b.InitsPath = fullfiletol(obj.sj.locations.subject_datapath, destinationFolder, 'inits');
 
             % save anatomy and visualization results to disk
             obj = obj.tail_sequence(destinationFolder);

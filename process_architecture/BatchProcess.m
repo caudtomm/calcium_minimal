@@ -8,6 +8,15 @@ classdef BatchProcess < Process
         excludeFilter char = '' % should have private SetAccess, and call setDataPath when updated                  ## TODO ##
         results cell
         OutFolder char = 'batch'
+        % If false, each result's (heavy) 'operation' is dropped from
+        % obj.results once it is saved to inits/<hash>.mat, and reloaded
+        % from InitsPath one trial at a time by applyresults. Avoids
+        % accumulating e.g. all optic-flow warps in memory and in the
+        % batch summary .mat.
+        keepOperationsInMemory logical = true
+        % Folder holding the per-trial <hash>.mat files of obj.results.
+        % Set by run(); update it if the output folder is moved.
+        InitsPath char = ''
     end
 
     properties (SetAccess = private)
@@ -152,7 +161,7 @@ classdef BatchProcess < Process
                 if doapplyresults
                     obj.Processor.init.operation_precomputed = true;
                     obj.Processor.init.orig_computeHash = obj.results{idx}.init.hash;
-                    obj.Processor.operation = obj.results{idx}.operation;
+                    obj.Processor.operation = obj.getPrecomputedOperation(idx);
                 end
                 
                 result = obj.Processor.run();  % Execute processing
@@ -167,16 +176,26 @@ classdef BatchProcess < Process
                 % including inits, in a new subfolder of the data folder;
                 result.init.save(outpath_inits,'json')
                 save(getLight(result),outpath_inits); % internal save fun
-                
+                if ~obj.keepOperationsInMemory
+                    % operation is now persisted in inits/<hash>.mat
+                    obj.results{idx}.operation = [];
+                end
                 obj.init.subHash{end+1} = result.hash;
+                clear result % free warp/movie before loading the next trial
+
                 obj.init.subHash = obj.init.subHash(:); % make vertical
                 
                 % do this for each iteration to save memory!
                 obj = getLight(obj,true);
             end
             
+            obj.InitsPath = absPath(outpath_inits);
+
             obj.init.save(outpath,'json')
-            try obj.Processor = getLight(obj.Processor); catch; end 
+            try obj.Processor = getLight(obj.Processor); catch; end
+            if ~obj.keepOperationsInMemory && isprop(obj.Processor,'operation')
+                obj.Processor.operation = []; % last trial's operation, already on disk
+            end
             save(getLight(obj,true),outpath); % internal save fun
         end        
 
@@ -197,6 +216,25 @@ classdef BatchProcess < Process
             obj = obj.run();
         end
         
+        function op = getPrecomputedOperation(obj, idx)
+            % operation of precomputed result idx; reloaded from its
+            % inits/<hash>.mat if it was dropped from memory
+            op = obj.results{idx}.operation;
+            if isempty(op)
+                if isempty(obj.InitsPath)
+                    error('BatchProcess:noInitsPath', ...
+                        'Operation %d is not in memory and InitsPath is not set.', idx);
+                end
+                f = fullfiletol(obj.InitsPath, [obj.results{idx}.init.hash, '.mat']);
+                if ~isfile(f)
+                    error('BatchProcess:missingOperation', ...
+                        'Precomputed operation %d not found: %s (was the folder moved without updating InitsPath?)', idx, f);
+                end
+                fprintf('Loading precomputed operation: %s\n', f);
+                op = robust_io('load', f, 'process').process.operation;
+            end
+        end
+
         function obj = setDataPath(obj, datapath)
             [obj.DataList, obj.DataPath] = obj.reformatDataList(datapath,obj.includeFilter,obj.excludeFilter);
         end
@@ -204,5 +242,12 @@ classdef BatchProcess < Process
         function obj = setDataList(obj, dataList)
             obj = setDataPath(obj, dataList);
         end
+    end
+end
+
+function p = absPath(p)
+% make a (possibly relative) folder path absolute w.r.t. the current folder
+    if ~(startsWith(p, {'\','/'}) || ~isempty(regexp(p, '^[A-Za-z]:', 'once')))
+        p = fullfiletol(pwd, p);
     end
 end
