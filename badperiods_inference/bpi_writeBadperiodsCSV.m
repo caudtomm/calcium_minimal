@@ -24,28 +24,13 @@ arguments
 end
 
 % trial positions from the file names
-nmov = numel(movfiles);
-tn = nan(nmov, 1);
-for i = 1:nmov
-    [~, n, e] = fileparts(movfiles{i});
-    try
-        v = getFileNameSpecs([n e]).trial_num;
-        if isnumeric(v) && isscalar(v); tn(i) = v; end
-    catch
-    end
-end
+[pos, tn] = bpi_trialPositions(movfiles);
 if any(isnan(tn))
     [~, n] = cellfun(@fileparts, movfiles(isnan(tn)), 'UniformOutput', false);
     warning('bpi_writeBadperiodsCSV:noTrialNum', ...
         'Trial number could not be parsed from %d file(s), excluded from the CSV: %s', ...
         nnz(isnan(tn)), strjoin(n, ', '));
 end
-[utn, ~, ~] = unique(tn(~isnan(tn)));
-if numel(utn) < nnz(~isnan(tn))
-    error('bpi_writeBadperiodsCSV:dupTrial', 'Several movies share the same trial number.');
-end
-pos = nan(nmov, 1);
-[~, pos(~isnan(tn))] = ismember(tn(~isnan(tn)), utn);
 
 % collect periods
 rows = zeros(0, 3);

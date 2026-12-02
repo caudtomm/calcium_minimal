@@ -4,11 +4,16 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 %   [isbadframe, selection] = runBadPeriodInference(datadir)
 %   [isbadframe, selection] = runBadPeriodInference(datadir, Name, Value, ...)
 %
-%   1. Finds the movies in datadir matching 'pattern':
+%   1. Finds the movies in datadir matching 'pattern' (default: the
+%      original .tif/.tiff stacks, e.g. datadir = <S>/orig_trials):
+%        .tif / .tiff stacks, loaded with Movie(filename). As in
+%                     Subject.Tiff2Movie, their pre-existing bad periods are
+%                     the rows of prior_csv whose column 1 is the trial
+%                     POSITION (rank of the trial number parsed from the
+%                     file name). Stacks without a parsable trial number are
+%                     skipped, like in Subject.filelist;
 %        .mat         files containing a variable 'movie' (Movie object),
-%                     loaded as saved (movie.badperiods is kept);
-%        .tif / .tiff stacks, loaded with Movie(filename) (no pre-existing
-%                     bad periods; trial number parsed from the file name).
+%                     loaded as saved (movie.badperiods is kept).
 %      Other files are skipped.
 %   2. By default, rigidly registers each movie (shifts from CLAHE frames,
 %      applied to raw, see bpi_rigidRegister), so that frames that are only
@@ -16,7 +21,8 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 %      them in a parfor loop and writes <qc_dir>/<movie file name><flag>.mat
 %      (with the rigid shifts in variable 'rigidreg'). Files that already
 %      exist are only read, unless force_overwrite is true or they were
-%      computed with a different rigid_registration setting.
+%      computed with a different rigid_registration setting; for .tif
+%      stacks, their pre-existing bad periods are updated from prior_csv.
 %   3. Opens badPeriodSelector on all frameQC outputs (concatenated
 %      trials). 'Save and Close' writes ONE common output file (outfile)
 %      and the bad periods as <subject>_badperiods.csv (csvfile).
@@ -35,6 +41,9 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 %                     datadir = orig_trials, the file read by Subject is
 %                     replaced, and the old one kept as *.bak.csv).
 %   write_csv       : write csvfile on 'Save and Close' (default true).
+%   prior_csv       : bad periods CSV giving the pre-existing bad periods of
+%                     .tif stacks (default: csvfile, read before it is
+%                     replaced). Missing file = no pre-existing bad periods.
 %   subject_id      : used for the default csvfile name (default: name of
 %                     the parent folder of datadir, i.e. <S> in <S>/orig_trials).
 %   smoothing       : temporal movmean window passed to frameQC (default 1).
@@ -42,7 +51,7 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 %   qc_dir          : folder for the frameQC outputs (default <datadir>/frameQC).
 %   outfile         : common output file (default <datadir>/badPeriodSelection.mat).
 %   pattern         : file pattern(s) for the movies, char or cellstr
-%                     (default '*.mat'; e.g. '*.tif' or {'*.tif','*.tiff'}).
+%                     (default {'*.tif','*.tiff'}; '*.mat' for Movie files).
 %                     Movies must have unique file names (without extension),
 %                     since this name determines the frameQC output file.
 %   flag            : frameQC filename suffix (default '_frameQC').
@@ -66,12 +75,13 @@ arguments
     opts.rigid_registration (1,1) logical = true
     opts.csvfile char = ''
     opts.write_csv (1,1) logical = true
+    opts.prior_csv char = ''
     opts.subject_id char = ''
     opts.smoothing (1,1) double {mustBeInteger, mustBePositive} = 1
     opts.force_overwrite (1,1) logical = false
     opts.qc_dir char = ''
     opts.outfile char = ''
-    opts.pattern = '*.mat'
+    opts.pattern = {'*.tif', '*.tiff'}
     opts.flag char = '_frameQC'
     opts.use_parallel (1,1) logical = true
     opts.reference_img double = []
@@ -139,19 +149,9 @@ if any(~isUsable)
         nnz(~isUsable));
 end
 movfiles = movfiles(isUsable);
-if isempty(movfiles)
-    error('runBadPeriodInference:noMovies', ...
-        'No movies (.mat with a ''movie'' variable, or .tif/.tiff) in %s matching %s.', ...
-        datadir, strjoin(patterns, ', '));
-end
-nmov = numel(movfiles);
 
-stems = cell(nmov, 1);
-qcfiles = cell(nmov, 1);
-for i = 1:nmov
-    [~, stems{i}] = fileparts(movfiles{i});
-    qcfiles{i} = fullfile(qcdir, [stems{i} opts.flag '.mat']);
-end
+% unique file names (they determine the frameQC output files)
+[~, stems] = cellfun(@fileparts, movfiles, 'UniformOutput', false);
 [ustems, ~, ic] = unique(stems);
 dup = accumarray(ic, 1) > 1;
 if any(dup)
@@ -159,6 +159,42 @@ if any(dup)
         ['Several movies share the same file name (e.g. a .mat and a .tif of the same trial): %s.\n' ...
          'Restrict ''pattern'' so that each trial is matched once.'], strjoin(ustems(dup), ', '));
 end
+
+% trial positions (rank of the trial number), as in Subject.filelist
+pos = bpi_trialPositions(movfiles);
+istif = strcmp(cellfun(@movieFileType, movfiles, 'UniformOutput', false), 'tif');
+noTrial = istif & isnan(pos);
+if any(noTrial)
+    [~, n] = cellfun(@fileparts, movfiles(noTrial), 'UniformOutput', false);
+    fprintf('Skipping %d .tif file(s) without a parsable trial number: %s\n', ...
+        nnz(noTrial), strjoin(n, ', '));
+    movfiles = movfiles(~noTrial);
+    stems = stems(~noTrial);
+    pos = pos(~noTrial);
+    istif = istif(~noTrial);
+end
+if isempty(movfiles)
+    error('runBadPeriodInference:noMovies', ...
+        'No movies (.mat with a ''movie'' variable, or .tif/.tiff) in %s matching %s.', ...
+        datadir, strjoin(patterns, ', '));
+end
+nmov = numel(movfiles);
+
+% pre-existing bad periods of the .tif stacks (.mat movies carry their own)
+priorcsv = opts.prior_csv;
+if isempty(priorcsv); priorcsv = csvfile; end
+prior = bpi_readBadperiodsCSV(priorcsv);
+if any(istif)
+    fprintf('Pre-existing bad periods of the .tif stacks: %d period(s) from %s\n', ...
+        size(prior, 1), priorcsv);
+end
+priorbp = cell(nmov, 1);
+for i = find(istif)'
+    bp = prior(prior(:, 1) == pos(i), :);
+    if ~isempty(bp); priorbp{i} = bp; end
+end
+
+qcfiles = cellfun(@(st) fullfile(qcdir, [st opts.flag '.mat']), stems, 'UniformOutput', false);
 
 % ------------------------------------------- decide what to (re)compute
 todo = true(nmov, 1);
@@ -173,6 +209,9 @@ if ~opts.force_overwrite
                 fprintf('frameQC file computed with rigid_registration = %d, recomputing: %s\n', ...
                     ~opts.rigid_registration, qcfiles{i});
                 continue
+            end
+            if istif(i)
+                updatePriorBadperiods(qcfiles{i}, s.qc, priorbp{i});
             end
             todo(i) = false;
             diffs = paramDifferences(s.qc, opts, metrics);
@@ -202,6 +241,7 @@ ntodo = numel(idx);
 tmov = movfiles(idx);
 tstem = stems(idx);
 tqc = qcfiles(idx);
+tbp = priorbp(idx);
 errs = cell(ntodo, 1);
 
 nworkers = 0;     % 0 = serial execution of the parfor loop
@@ -217,7 +257,7 @@ if opts.use_parallel && ntodo > 1
 end
 
 parfor (i = 1:ntodo, nworkers)
-    errs{i} = qcOneFile(tmov{i}, tstem{i}, tqc{i}, sm, qcargs, rig, refimg);
+    errs{i} = qcOneFile(tmov{i}, tstem{i}, tqc{i}, sm, qcargs, rig, refimg, tbp{i});
 end
 
 failed = false(nmov, 1);
@@ -250,9 +290,9 @@ end
 
 
 %% ===================================================== local functions
-function err = qcOneFile(movfile, stem, qcfile, smoothing, qcargs, rigid, refimg)
+function err = qcOneFile(movfile, stem, qcfile, smoothing, qcargs, rigid, refimg, priorbp)
 % (rigidly register and) run frameQC on one movie file; returns '' on
-% success, else the error text
+% success, else the error text. priorbp: pre-existing bad periods of a .tif
 err = '';
 try
     switch movieFileType(movfile)
@@ -263,6 +303,7 @@ try
             s = []; %#ok<NASGU>  free memory
         case 'tif'
             movie = Movie(movfile);
+            movie.badperiods = priorbp;
         otherwise
             error('runBadPeriodInference:fileType', 'Unsupported movie file type.');
     end
@@ -289,6 +330,19 @@ switch lower(ext)
     otherwise
         t = '';
 end
+end
+
+function updatePriorBadperiods(qcfile, qc, bp)
+% replace the pre-existing bad periods of a reused frameQC file if prior_csv
+% changed (they do not affect the similarity metrics)
+old = [];
+if isfield(qc, 'badperiods'); old = qc.badperiods; end
+if isempty(old); old = []; end
+if isequal(old, bp); return; end
+qc.badperiods = bp;
+qc.isbadframe_preexisting = bpi_periodsToMask(bp, qc.nfr);
+robust_io('save', qcfile, struct('qc', qc), '-append');
+fprintf('Pre-existing bad periods updated from the CSV: %s\n', qcfile);
 end
 
 function diffs = paramDifferences(qc, opts, metrics)
