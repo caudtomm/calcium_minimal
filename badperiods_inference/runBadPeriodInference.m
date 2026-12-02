@@ -10,13 +10,33 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 %        .tif / .tiff stacks, loaded with Movie(filename) (no pre-existing
 %                     bad periods; trial number parsed from the file name).
 %      Other files are skipped.
-%   2. Runs frameQC on each of them in a parfor loop and writes
-%      <qc_dir>/<movie file name><flag>.mat. Files that already exist are
-%      only read, unless force_overwrite is true.
+%   2. By default, rigidly registers each movie (shifts from CLAHE frames,
+%      applied to raw, see bpi_rigidRegister), so that frames that are only
+%      rigidly displaced are not labeled bad. Then runs frameQC on each of
+%      them in a parfor loop and writes <qc_dir>/<movie file name><flag>.mat
+%      (with the rigid shifts in variable 'rigidreg'). Files that already
+%      exist are only read, unless force_overwrite is true or they were
+%      computed with a different rigid_registration setting.
 %   3. Opens badPeriodSelector on all frameQC outputs (concatenated
-%      trials). 'Save and Close' writes ONE common output file (outfile).
+%      trials). 'Save and Close' writes ONE common output file (outfile)
+%      and the bad periods as <subject>_badperiods.csv (csvfile).
 %
 % NAME-VALUE OPTIONS
+%   rigid_registration : rigid registration before frameQC (default true).
+%                     Uses reference_img if given (recommended: the
+%                     subject's raw reference, Subject.reference_img), else
+%                     each movie's time average.
+%   csvfile         : bad periods CSV, same format as <subject>_badperiods.csv
+%                     in orig_trials ("trial,start,end", trial = POSITION
+%                     1..N by trial number among the movies in datadir, so
+%                     datadir must hold all trials of the subject).
+%                     Default <datadir>/<subject_id>_badperiods.csv; an
+%                     existing file is backed up first (so with
+%                     datadir = orig_trials, the file read by Subject is
+%                     replaced, and the old one kept as *.bak.csv).
+%   write_csv       : write csvfile on 'Save and Close' (default true).
+%   subject_id      : used for the default csvfile name (default: name of
+%                     the parent folder of datadir, i.e. <S> in <S>/orig_trials).
 %   smoothing       : temporal movmean window passed to frameQC (default 1).
 %   force_overwrite : recompute frameQC outputs that already exist (default false).
 %   qc_dir          : folder for the frameQC outputs (default <datadir>/frameQC).
@@ -43,6 +63,10 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 % See also FRAMEQC, BADPERIODSELECTOR.
 arguments
     datadir char
+    opts.rigid_registration (1,1) logical = true
+    opts.csvfile char = ''
+    opts.write_csv (1,1) logical = true
+    opts.subject_id char = ''
     opts.smoothing (1,1) double {mustBeInteger, mustBePositive} = 1
     opts.force_overwrite (1,1) logical = false
     opts.qc_dir char = ''
@@ -74,6 +98,16 @@ end
 outfile = opts.outfile;
 if isempty(outfile)
     outfile = fullfile(datadir, 'badPeriodSelection.mat');
+end
+csvfile = opts.csvfile;
+if isempty(csvfile)
+    sid = opts.subject_id;
+    if isempty(sid)
+        d = dir(datadir);   % d(1).folder: absolute path of datadir
+        [~, sid] = fileparts(fileparts(d(1).folder));
+    end
+    if isempty(sid); sid = 'subject'; end
+    csvfile = fullfile(datadir, [sid '_badperiods.csv']);
 end
 metrics = cellstr(string(opts.metrics(:)'));
 
@@ -133,6 +167,13 @@ if ~opts.force_overwrite
         if ~isfile(qcfiles{i}); continue; end
         try
             s = load(qcfiles{i}, 'qc');
+            % a different registration means different input movies: recompute
+            w = whos('-file', qcfiles{i});
+            if any(strcmp({w.name}, 'rigidreg')) ~= opts.rigid_registration
+                fprintf('frameQC file computed with rigid_registration = %d, recomputing: %s\n', ...
+                    ~opts.rigid_registration, qcfiles{i});
+                continue
+            end
             todo(i) = false;
             diffs = paramDifferences(s.qc, opts, metrics);
             if ~isempty(diffs)
@@ -154,10 +195,13 @@ qcargs = {'reference_img', opts.reference_img, 'metrics', metrics, ...
     'gradient_sigma', opts.gradient_sigma, 'min_valid_frac', opts.min_valid_frac, ...
     'flag', opts.flag, 'outdir', qcdir, 'save_output', true};
 sm = opts.smoothing;
+rig = opts.rigid_registration;
+refimg = opts.reference_img;
 idx = find(todo);
 ntodo = numel(idx);
 tmov = movfiles(idx);
 tstem = stems(idx);
+tqc = qcfiles(idx);
 errs = cell(ntodo, 1);
 
 nworkers = 0;     % 0 = serial execution of the parfor loop
@@ -173,7 +217,7 @@ if opts.use_parallel && ntodo > 1
 end
 
 parfor (i = 1:ntodo, nworkers)
-    errs{i} = qcOneFile(tmov{i}, tstem{i}, sm, qcargs);
+    errs{i} = qcOneFile(tmov{i}, tstem{i}, tqc{i}, sm, qcargs, rig, refimg);
 end
 
 failed = false(nmov, 1);
@@ -197,12 +241,18 @@ end
 [isbadframe, selection] = badPeriodSelector(qcfiles(usable), 'outfile', outfile, ...
     'flag', opts.flag, 'max_display', opts.max_display, ...
     'metric', opts.metric, 'threshold', opts.threshold);
+
+% ------------------------------------------------------------- CSV
+if opts.write_csv && ~isempty(selection)
+    bpi_writeBadperiodsCSV(selection, movfiles, csvfile);
+end
 end
 
 
 %% ===================================================== local functions
-function err = qcOneFile(movfile, stem, smoothing, qcargs)
-% run frameQC on one movie file; returns '' on success, else the error text
+function err = qcOneFile(movfile, stem, qcfile, smoothing, qcargs, rigid, refimg)
+% (rigidly register and) run frameQC on one movie file; returns '' on
+% success, else the error text
 err = '';
 try
     switch movieFileType(movfile)
@@ -216,7 +266,13 @@ try
         otherwise
             error('runBadPeriodInference:fileType', 'Unsupported movie file type.');
     end
+    if rigid
+        [movie, rigidreg] = bpi_rigidRegister(movie, refimg);
+    end
     out = frameQC(movie, smoothing, qcargs{:}, 'source_file', movfile, 'fname', stem); %#ok<NASGU>
+    if rigid
+        robust_io('save', qcfile, struct('rigidreg', rigidreg), '-append');
+    end
 catch ME
     err = sprintf('%s: %s', movfile, ME.message);
 end
