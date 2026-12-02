@@ -432,9 +432,24 @@ finish();
         item = 'bad periods';
         B = importdata(f); % same reader as Subject.loadBadperiods
         if ~isstruct(B) || ~isfield(B,'data')
+            % importdata returns plain text (no struct) for a header-only
+            % file: loadBadperiods then correctly yields no bad periods.
+            % Only an error if there are rows it failed to parse.
+            L = strtrim(splitlines(fileread(f)));
+            L = L(~cellfun(@isempty, L));
+            if isempty(L)
+                add('WARN', item, 'File is empty: no bad periods.'); return
+            end
+            if ~isnumeric(B) && numel(L) == 1 && all(isnan(str2double(strsplit(L{1}, ','))))
+                add('OK', item, 'Header only: no bad periods.'); return
+            end
+            if isnumeric(B)
+                fix = 'Add a header line (e.g. "trial,start,end").';
+            else
+                fix = 'Some rows are not purely numeric [trial,start,end]: check delimiters and stray text.';
+            end
             add('ERROR', item, ['%s is not read as [header + numeric data] by importdata, so ' ...
-                'loadBadperiods SILENTLY IGNORES it. Add a header line ' ...
-                '(e.g. "trial,start,end").'], f);
+                'loadBadperiods SILENTLY IGNORES it. %s'], f, fix);
             return
         end
         B = B.data;
