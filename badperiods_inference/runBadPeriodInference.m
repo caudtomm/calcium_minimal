@@ -240,7 +240,6 @@ idx = find(todo);
 ntodo = numel(idx);
 tmov = movfiles(idx);
 tstem = stems(idx);
-tqc = qcfiles(idx);
 tbp = priorbp(idx);
 errs = cell(ntodo, 1);
 
@@ -257,7 +256,7 @@ if opts.use_parallel && ntodo > 1
 end
 
 parfor (i = 1:ntodo, nworkers)
-    errs{i} = qcOneFile(tmov{i}, tstem{i}, tqc{i}, sm, qcargs, rig, refimg, tbp{i});
+    errs{i} = qcOneFile(tmov{i}, tstem{i}, sm, qcargs, rig, refimg, tbp{i});
 end
 
 failed = false(nmov, 1);
@@ -290,7 +289,7 @@ end
 
 
 %% ===================================================== local functions
-function err = qcOneFile(movfile, stem, qcfile, smoothing, qcargs, rigid, refimg, priorbp)
+function err = qcOneFile(movfile, stem, smoothing, qcargs, rigid, refimg, priorbp)
 % (rigidly register and) run frameQC on one movie file; returns '' on
 % success, else the error text. priorbp: pre-existing bad periods of a .tif
 err = '';
@@ -307,13 +306,14 @@ try
         otherwise
             error('runBadPeriodInference:fileType', 'Unsupported movie file type.');
     end
+    extra = struct();
     if rigid
-        [movie, rigidreg] = bpi_rigidRegister(movie, refimg);
+        [movie, extra.rigidreg] = bpi_rigidRegister(movie, refimg);
     end
-    out = frameQC(movie, smoothing, qcargs{:}, 'source_file', movfile, 'fname', stem); %#ok<NASGU>
-    if rigid
-        robust_io('save', qcfile, struct('rigidreg', rigidreg), '-append');
-    end
+    % one single save (no '-append' to the v7.3 file, which fails on some
+    % file systems with "appears to be corrupt")
+    frameQC(movie, smoothing, qcargs{:}, 'source_file', movfile, 'fname', stem, ...
+        'extra_vars', extra);
 catch ME
     err = sprintf('%s: %s', movfile, ME.message);
 end
@@ -341,7 +341,10 @@ if isempty(old); old = []; end
 if isequal(old, bp); return; end
 qc.badperiods = bp;
 qc.isbadframe_preexisting = bpi_periodsToMask(bp, qc.nfr);
-robust_io('save', qcfile, struct('qc', qc), '-append');
+% rewrite the whole file: '-append' to a v7.3 file is unreliable
+s = robust_io('load', qcfile);
+s.qc = qc;
+robust_io('save', qcfile, s, '-v7.3');
 fprintf('Pre-existing bad periods updated from the CSV: %s\n', qcfile);
 end
 

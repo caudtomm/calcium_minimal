@@ -47,6 +47,9 @@ function out = frameQC(movie, smoothing, opts)
 %   flag           : suffix appended to fname. Default '_frameQC'.
 %   source_file    : path of the file the movie was loaded from (stored in
 %                    the output, also used for the defaults above).
+%   extra_vars     : struct of additional variables written to the same
+%                    file (e.g. rigidreg), in the same single save, so no
+%                    '-append' to the v7.3 file is needed. Default struct().
 %
 % OUTPUT  (struct)
 %   out.metrics                  {1 x m} metric names
@@ -79,6 +82,7 @@ arguments
     opts.fname char = ''
     opts.flag char = '_frameQC'
     opts.source_file char = ''
+    opts.extra_vars (1,1) struct = struct()
 end
 
 if ~(opts.min_valid_frac > 0 && opts.min_valid_frac <= 1)
@@ -261,6 +265,13 @@ if opts.save_output
     tosave.qc = rmfield(out, 'frame_similarity');
     for i = 1:numel(metrics)
         tosave.(['frsim_' metrics{i}]) = out.frame_similarity.(metrics{i});
+    end
+    xv = fieldnames(opts.extra_vars);
+    for i = 1:numel(xv)
+        if isfield(tosave, xv{i})
+            error('frameQC:extraVarName', 'extra_vars field ''%s'' clashes with a frameQC variable.', xv{i});
+        end
+        tosave.(xv{i}) = opts.extra_vars.(xv{i});
     end
     robust_io('save', outfile, tosave, '-v7.3');
     fprintf('frameQC: %d frames (%d valid), %d metric(s) -> %s\n', nfr, nv, numel(metrics), outfile);
