@@ -43,6 +43,25 @@ classdef Preprocessing
                 subsampledMovieCollage.save('','avi','sidebyside'));
         end
 
+        function saveHisteqReference(obj, name)
+            % (re)build the CLAHE reference snippet from the current
+            % contents of the histeq trials folder, using the frame
+            % coordinates of the raw reference (references.raw/metadata.json),
+            % and save it to references.histeq (overwriting).
+            loc = obj.sj.locations;
+            cd(fullfiletol(loc.subject_datapath, loc.histeqtrials))
+            ref = obj.sj.retrieveSnippetfromCoords(fullfiletol(loc.subject_datapath, ...
+                loc.references.raw,'metadata.json'));
+            ref.metadata.Name = name;
+            foutname = getFileNameSpecs(obj.sj.filelist(ref.metadata.Trial_relativenum).name).fname; % w/o extension
+            foutpath = fullfiletol(loc.subject_datapath, loc.references.histeq);
+            if ~exist(foutpath, 'dir'); mkdir(foutpath); end
+            fout = fullfiletol(foutpath,[foutname,'.mat']);
+            s.movie = ref; clear ref
+            robust_io('save',fout,s,'-mat'); clear s
+            cd(fullfiletol(loc.subject_datapath))
+        end
+
         function stage(obj, fmt, varargin)
             % announce a processing stage; applies obj.verbose
             pplog('quiet', ~obj.verbose);
@@ -153,19 +172,7 @@ classdef Preprocessing
             movedirTC(sourceFolder,destinationFolder)
             
             % save a separate clahe reference
-            cd(destinationFolder)
-            ref = obj.sj.retrieveSnippetfromCoords(fullfiletol(obj.sj.locations.subject_datapath, ...
-                obj.sj.locations.references.raw,'metadata.json'));
-            ref.metadata.Name = "Raw Reference Image (CLAHE)";
-            foutname = getFileNameSpecs(obj.sj.filelist(ref.metadata.Trial_relativenum).name).fname; % w/o extension
-            foutpath = fullfiletol(obj.sj.locations.subject_datapath, ...
-                obj.sj.locations.references.histeq);
-            if ~exist(foutpath, 'dir'); mkdir(foutpath); end
-            fout = fullfiletol(foutpath,[foutname,'.mat']);
-            movie = ref; clear ref
-            s.movie = movie;
-            robust_io('save',fout,s,'-mat'); clear movie
-            cd(fullfiletol(obj.sj.locations.subject_datapath))
+            obj.saveHisteqReference("Raw Reference Image (CLAHE)");
 
             % save anatomy and visualization results to disk
             obj = obj.tail_sequence(destinationFolder);
@@ -231,6 +238,11 @@ classdef Preprocessing
             destinationFolder = obj.sj.locations.histeqtrials;
             movedirTC(sourceFolder,destinationFolder)
 
+            % rebuild the CLAHE reference from the corrected trials, so that
+            % registration aligns to a bidi-corrected reference
+            cd(fullfiletol(obj.sj.locations.subject_datapath))
+            obj.saveHisteqReference("Raw Reference Image (CLAHE, bidi-corrected)");
+
             % save anatomy and visualization results to disk
             obj = obj.tail_sequence(destinationFolder);
 
@@ -255,9 +267,17 @@ classdef Preprocessing
             destinationFolder = obj.sj.locations.rawtrials;
             movedirTC(sourceFolder,destinationFolder)
 
+            % refresh the raw reference from the corrected trials (same
+            % trial/frame range as references.raw/metadata.json), so that
+            % registration aligns to a bidi-corrected reference.
+            % references.raw on disk is the user-provided input and is not
+            % overwritten: Subject.reference_img is updated (and saved below)
+            cd(fullfiletol(obj.sj.locations.subject_datapath))
+            obj.sj.reference_img = obj.sj.retrieve_ref_img(destinationFolder);
+
             % save anatomy and visualization results to disk
             obj = obj.tail_sequence(destinationFolder);
-            
+
             obj.sj = obj.sj.update_currentstate('Bidi correction complete');
             obj.sj.save2mat(obj.autosave)
             cd(fullfiletol(obj.sj.locations.subject_datapath))

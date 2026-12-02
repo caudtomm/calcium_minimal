@@ -20,7 +20,9 @@ end
 
 
 nbim_temp = 10; % template = mean over nbim_temp number of images
-nbim_refresh = 50; %template refreshed 5 times per chunk
+nbim_refresh = Inf; % template refresh interval [frames]; Inf = never refresh,
+                    % so each frame is aligned to the reference only (no
+                    % dependence on preceding frames)
 
 if nargin<3
     perc_boundary = 0.1; 
@@ -52,7 +54,8 @@ template=template(boundary+1:end-boundary,boundary+1:end-boundary);
 high_pass_thresh=3;
 low_pass_thresh=60;
 
-upper_lim=round(prctile(template(:),95));
+% no rounding: data may be normalized (e.g. CLAHE in [0,1], mean-subtracted)
+upper_lim=prctile(template(:),95);
 template(template>upper_lim)=upper_lim;
 fft2_template = fft2(template); %fft2(mean(im2double(data_chunk(:,:,1:nbim_temp)),3));
 fft2_template([1:high_pass_thresh size(fft2_template,1)-high_pass_thresh+2:size(fft2_template,1)],:)=0;
@@ -72,7 +75,7 @@ for ind=1:size(data,3)
         temp_ali = shift_data(double(data(boundary+1:end-boundary,boundary+1:end-boundary,ind-nbim_temp:ind-1)),shifts(ind-nbim_temp:ind-1,1),shifts(ind-nbim_temp:ind-1,2));
         % ...and take the fft from the mean
         template=(double(mean(temp_ali,3))+template_orig)/2;
-        upper_lim=round(prctile(template(:),95));
+        upper_lim=prctile(template(:),95);
         template(template>upper_lim)=upper_lim;
         fft2_template = fft2(template);
         fft2_template([1:high_pass_thresh size(fft2_template,1)-high_pass_thresh+2:size(fft2_template,1)],:)=0;
