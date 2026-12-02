@@ -12,13 +12,16 @@ p.autosave = true;
 p.verbose = false; % only stage headers, progress bars and (deduplicated) warnings
 
 %% create or load fish (autosaving never applies to subject creation)
-drive = '\\tachyon.fmi.ch\tachyon\';
-datafolder = 'groups\scratch\gfriedri\processed-data\261116_TC_badPeriodTest';
+% data locations and subject come from workflow_config.json in the pwd
+% (see workflow_config.example.json in the codebase root)
+cfg = loadWorkflowConfig('preprocessing');
+drive = cfg.drive;
+datafolder = cfg.datafolder;
 
 % --------
-subjectID = 'TC_240105_TC0028_240101beh1b2_sxpDp_odorexp004_RPB3144501500AG';
-group = 'uncoupled';
-odordelay = 0;
+subjectID = cfg.subjectID;
+group = cfg.group;
+odordelay = cfg.odordelay;
 p = p.createSubject(subjectID,group,drive,datafolder,odordelay);
 
 % or
@@ -90,12 +93,13 @@ p.sj.traces.save(FileOut,mode,p.autosave);
 %% construct Experiment
 clear all
 
-thisdrive = '\\tachyon.fmi.ch\tachyon\';
-datafolder = 'groups\scratch\gfriedri\processed-data\250129_TC_invivoCaIMG_odorexp004_005';
+cfg = loadWorkflowConfig('experiment'); % workflow_config.json in the pwd
+thisdrive = cfg.drive;
+datafolder = cfg.datafolder;
 
 tracesfolder = 'traces\manIC_conservative';
 
-a = Experiment(fullfiletol(thisdrive,'\groups\scratch\gfriedri\caudtomm\data_record2.xlsx'),tracesfolder,'odorexp004_analysis');
+a = Experiment(fullfiletol(thisdrive,cfg.data_record),tracesfolder,'odorexp004_analysis');
 a.locations = a.locations.setDrive(thisdrive);
 a.locations = a.locations.setDataFolder(datafolder);
 

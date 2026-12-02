@@ -12,7 +12,8 @@ t_lim_sec = [-5 35]; % from 5 sec before to 35 seconds after stimulus onset
 overlap = .1; % [seconds]
 
 %% Load dataset
-filename = 'odorexp004_IC1_130625.mat';
+cfg_paths = loadWorkflowConfig('postprocessing'); % workflow_config.json in the pwd
+filename = cfg_paths.experiment_file;
 
 %
 experiment = load(filename).a; % Experiment object

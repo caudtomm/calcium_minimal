@@ -1,0 +1,19 @@
+{
+    "drive": "\\\\my.drive.ch\\drive\\",
+
+    "preprocessing": {
+        "datafolder": "path\\to\\general\\datafolder",
+        "subjectID": "subjID",
+        "group": "uncoupled",
+        "odordelay": 0
+    },
+
+    "experiment": {
+        "datafolder": "path\\to\\general\\datafolder",
+        "data_record": "path\\to\\general\\data_record.csv",
+    },
+
+    "postprocessing": {
+        "experiment_file": "odorexp004_IC1_130625.mat"
+    }
+}
