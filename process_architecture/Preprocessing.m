@@ -672,7 +672,7 @@ classdef Preprocessing
             PMToffmeta = readJson(PMToffmeta);
             interval = PMToffmeta.Frame_range(1):PMToffmeta.Frame_range(2);
             if PMToffmeta.Internal_reference
-                refmovie = obj.sj.filelist(PMToffmeta.Trial_relativenum+obj.sj.min_trialnum-1).name;
+                refmovie = obj.sj.filelist(PMToffmeta.Trial_relativenum).name;
                 refmovie = fullfiletol(loc.subject_datapath,loc.orig_trials,refmovie);
                 obj.sj.traces = obj.sj.traces.setPMToff(Snippet(refmovie,interval));
             else
@@ -684,7 +684,7 @@ classdef Preprocessing
             noLightmeta = readJson(noLightmeta);
             interval = noLightmeta.Frame_range(1):noLightmeta.Frame_range(2);
             if noLightmeta.Internal_reference
-                refmovie = obj.sj.filelist(noLightmeta.Trial_relativenum+obj.sj.min_trialnum-1).name;
+                refmovie = obj.sj.filelist(noLightmeta.Trial_relativenum).name;
                 refmovie = fullfiletol(loc.subject_datapath,loc.orig_trials,refmovie);
                 obj.sj.traces = obj.sj.traces.setNoLight(Snippet(refmovie,interval));
             else
