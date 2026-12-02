@@ -21,7 +21,28 @@ function varargout = robust_io(mode, filepath, varargin)
         try
             switch lower(mode)
                 case 'load'
+                    % load() only WARNS on a corrupt/short read (e.g.
+                    % "Unexpected end-of-file while reading compressed
+                    % data") or a missing variable, and returns a struct
+                    % without it. Promote those to errors so we retry.
+                    lastwarn('');
                     data = load(filepath, varargin{:});
+                    [wmsg, wid] = lastwarn;
+                    if contains(wmsg, 'end-of-file', 'IgnoreCase', true) || ...
+                            contains(wid, 'readError', 'IgnoreCase', true)
+                        error('robust_io:corruptRead', ...
+                            'Corrupt read of %s: %s', filepath, wmsg);
+                    end
+                    opts = varargin(cellfun(@(x) (ischar(x)||isstring(x)) && startsWith(x,'-'), varargin));
+                    if ~any(strcmpi(opts, '-regexp')) && ~any(strcmpi(opts, '-ascii'))
+                        reqVars = setdiff(varargin, opts, 'stable');
+                        missing = reqVars(~isfield(data, reqVars));
+                        if ~isempty(missing)
+                            error('robust_io:missingVariable', ...
+                                'Variable(s) %s not found in %s (%s)', ...
+                                strjoin(missing, ', '), filepath, wmsg);
+                        end
+                    end
                     varargout{1} = data;
                 case 'save'
                     if isempty(varargin)
@@ -31,14 +52,21 @@ function varargout = robust_io(mode, filepath, varargin)
                     if ~isstruct(varsToSave)
                         error('For saving, provide a struct of variables to save.');
                     end
+                    lastwarn('');
                     save(filepath, '-struct', 'varsToSave', varargin{2:end});
+                    % v7 MAT-files silently skip variables >2GB (warning only)
+                    wmsg = lastwarn;
+                    if contains(wmsg, 'not saved', 'IgnoreCase', true)
+                        error('robust_io:notSaved', ...
+                            '%s (file: %s). Use ''-v7.3''.', wmsg, filepath);
+                    end
                 otherwise
                     error('Unsupported mode: %s', mode);
             end
             success = true;
         catch ME
             fprintf('I/O attempt %d failed: %s\n', attempt, ME.message);
-            if attempt == maxRetries
+            if attempt == maxRetries || strcmp(ME.identifier, 'robust_io:notSaved') % deterministic: retrying won't help
                 rethrow(ME);
             else
                 pause(delay);
