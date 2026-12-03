@@ -36,7 +36,13 @@ function varargout = robust_io(mode, filepath, varargin)
                     opts = varargin(cellfun(@(x) (ischar(x)||isstring(x)) && startsWith(x,'-'), varargin));
                     if ~any(strcmpi(opts, '-regexp')) && ~any(strcmpi(opts, '-ascii'))
                         reqVars = setdiff(varargin, opts, 'stable');
-                        missing = reqVars(~isfield(data, reqVars));
+                        % isfield(s, {}) returns a scalar false (not an
+                        % empty array), so guard the no-variables case.
+                        if isempty(reqVars)
+                            missing = {};
+                        else
+                            missing = reqVars(~isfield(data, reqVars));
+                        end
                         if ~isempty(missing)
                             error('robust_io:missingVariable', ...
                                 'Variable(s) %s not found in %s (%s)', ...
