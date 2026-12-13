@@ -10,7 +10,7 @@ Used for analysis for [this preprint](https://www.biorxiv.org/lookup/doi/10.6489
 
 ## Requirements
 
-**MATLAB** (a recent release; the code uses `arguments` blocks and `pyenv`), with:
+**MATLAB** (last tested: R2024b), with:
 - Image Processing Toolbox (e.g. `adapthisteq`, registration)
 - Statistics and Machine Learning Toolbox (SVM decoding, statistics)
 - Parallel Computing Toolbox (optional; `parfor` loops fall back to serial)
