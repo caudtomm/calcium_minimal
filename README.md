@@ -6,6 +6,8 @@ A MATLAB toolbox for processing and analysing in vivo two-photon calcium imaging
 2. **Data model**: `Subject`, `Experiment`, `ActivityTraces` and related classes that hold the data and metadata for each animal and for whole cohorts.
 3. **Postprocessing**: discrimination and decoding, mode decomposition, sliceTCA, manifold capacity analysis (GLUE), topographic and drift analyses, and plotting.
 
+Used for analysis for [this preprint](https://www.biorxiv.org/lookup/doi/10.64898/2026.08.25.747023).
+
 ## Requirements
 
 **MATLAB** (a recent release; the code uses `arguments` blocks and `pyenv`), with:
