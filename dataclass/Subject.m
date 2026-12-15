@@ -54,10 +54,15 @@ classdef Subject
         badtrials double = []
     end
 
-    methods (Access = protected)
-        % Method to set list of files
-        function [files,trialnum,min_trialnum] = setFileList(obj)
-            loc = obj.locations;
+    methods (Static)
+        function [files,trialnum,min_trialnum] = listMovieFiles(loc)
+            % Movie files of a subject (orig_trials), ordered as in
+            % Subject.filelist: by trial (= ScanImage acquisition) number,
+            % then by chunk number. Positions in this list are what
+            % 'Trial_relativenum' refers to in the metadata json files.
+            arguments
+                loc Locations
+            end
             relative_pathin = fullfiletol(loc.subject_ID, loc.orig_trials);
 
             fprintf(strcat('\nSource folder: ', strrep(relative_pathin, '\','\\'),'.\n\n'))
@@ -98,6 +103,77 @@ classdef Subject
             min_trialnum = min(n); n=n-min_trialnum+1;
             [~,idx] = sortrows([n, chunk]); trialnum = n(idx);
             files = files(idx);
+        end
+
+        function [snip, reference_image] = retrieveRawReference(loc, overwrite)
+            % Build the raw reference Snippet from the coordinates in
+            % <subject>/references/rawtrials/metadata.json, reading the
+            % movie in orig_trials (its .mat conversion if it exists, else
+            % the original stack), and save it as
+            % references/rawtrials/<movie name>.mat (variable 'movie').
+            % Can be called before the Subject exists. If the output file
+            % already exists and overwrite is false, it is loaded instead.
+            % Expected json syntax:
+            % {
+            %     "Name": "description",
+            %     "Trial_relativenum": 35,
+            %     "Frame_range": [1050, 1300]
+            % }
+            arguments
+                loc Locations
+                overwrite logical = false
+            end
+
+            refdir = fullfiletol(loc.subject_datapath, loc.references.raw);
+            meta = readJson(fullfiletol(refdir, 'metadata.json'));
+
+            files = Subject.listMovieFiles(loc);
+            if meta.Trial_relativenum < 1 || meta.Trial_relativenum > numel(files)
+                error('Trial_relativenum = %d, but %s holds %d movie files.', ...
+                    meta.Trial_relativenum, loc.orig_trials, numel(files))
+            end
+            srcfile = files(meta.Trial_relativenum);
+            stem = extractBefore(srcfile.name, '.'); % same naming as Tiff2Movie
+            FileOut = fullfiletol(refdir, [stem, '.mat']);
+
+            if exist(FileOut, 'file') && ~overwrite
+                fprintf('Raw reference already exists, loading: %s\n', FileOut);
+                snip = robust_io('load', FileOut, 'movie').movie;
+                reference_image = snip.timeavg;
+                return
+            end
+
+            % other .mat files in refdir would compete with this one in
+            % loadReferenceImg (it takes the first one)
+            others = dir(fullfiletol(refdir, '*.mat'));
+            others = others(~strcmp({others.name}, [stem, '.mat']));
+            if ~isempty(others)
+                warning(['Other .mat files in %s may be picked as reference ' ...
+                    'instead of %s.mat: %s'], refdir, stem, strjoin({others.name}, ', '))
+            end
+
+            matfile = fullfiletol(srcfile.folder, [stem, '.mat']);
+            if exist(matfile, 'file')
+                src = matfile;
+            else
+                src = fullfiletol(srcfile.folder, srcfile.name);
+            end
+            fprintf('Raw reference from: %s, frames %d-%d\n', src, ...
+                meta.Frame_range(1), meta.Frame_range(2));
+
+            interval = meta.Frame_range(1):meta.Frame_range(2);
+            snip = Snippet(src, interval);
+            snip.description = meta.Name;
+            snip.metadata = meta; % read back by loadReferenceImg
+            snip.save(refdir, 'mat', stem, true);
+            reference_image = snip.timeavg;
+        end
+    end
+
+    methods (Access = protected)
+        % Method to set list of files
+        function [files,trialnum,min_trialnum] = setFileList(obj)
+            [files,trialnum,min_trialnum] = Subject.listMovieFiles(obj.locations);
         end
 
         % Method to read series of stimuli: the LabVIEW odor system output

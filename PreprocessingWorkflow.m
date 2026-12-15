@@ -16,7 +16,14 @@ cd(fullfile(drive,datafolder,subjectID))
 
 %% bad period inference
 
-ref_img = retrieve_ref;
+% raw reference from references/rawtrials/metadata.json, saved as a Snippet
+% in references/rawtrials/<movie name>.mat (picked up by the Subject later)
+loc = Locations;
+loc = loc.setSubjectID(subjectID);
+loc = loc.setDataFolder(datafolder);
+loc = loc.setDrive(drive);
+[~, ref_img] = Subject.retrieveRawReference(loc);
+
 [isbadframe, selection] = runBadPeriodInference('orig_trials','reference_img',ref_img);
 
 %%
