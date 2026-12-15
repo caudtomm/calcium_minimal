@@ -19,7 +19,7 @@ classdef SubjectViewer
             if ~exist("anatomy",'var') || isempty(anatomy)
                 anatomy = obj.sj.anatomy_imgs;
             end
-            ntrials = obj.sj.getNTrials;
+            ntrials = obj.sj.getNFiles;
 
             % figure 1
             h = figure;

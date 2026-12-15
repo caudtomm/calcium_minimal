@@ -17,18 +17,7 @@ for i = 1:length(trial_lines)
 end
 clear M
 
-FileIn = strcat(filename, '_stimtypes.csv');
-if ~exist(FileIn,'file')
-    error('no stimtype map file found!')
-end
-
-N = importdata(FileIn);
-ch2stimtype_map = {};
-for i = 2:numel(N)
-    x = strsplit(N{i},',');
-    ch2stimtype_map{end+1} = x{2};
-end
-ch2stimtype_map = ch2stimtype_map';
+ch2stimtype_map = read_stimtype_map(strcat(filename, '_stimtypes.csv'));
 
 ch2stimtype = {};
 for i = 1:ntrials

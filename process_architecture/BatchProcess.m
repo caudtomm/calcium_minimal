@@ -6,6 +6,10 @@ classdef BatchProcess < Process
         Processor Process = BasicMovieProcessor('subtract_baseline')  % Instance of a subclass of Process to apply
         includeFilter char = '.mat' % should have private SetAccess, and call setDataPath when updated              ## TODO ##
         excludeFilter char = '' % should have private SetAccess, and call setDataPath when updated                  ## TODO ##
+        % If not empty: only data files whose name without extension is
+        % listed here are included, in this order (set before setDataPath
+        % / applyresults). Used to process exactly the subject's movies.
+        nameFilter cell = {}
         results cell
         OutFolder char = 'batch'
         % If false, each result's (heavy) 'operation' is dropped from
@@ -251,12 +255,31 @@ classdef BatchProcess < Process
 
         function obj = setDataPath(obj, datapath)
             [obj.DataList, obj.DataPath] = obj.reformatDataList(datapath,obj.includeFilter,obj.excludeFilter);
+            if ~isempty(obj.nameFilter)
+                obj.DataList = applyNameFilter(obj.DataList, obj.nameFilter, obj.DataPath);
+            end
         end
 
         function obj = setDataList(obj, dataList)
             obj = setDataPath(obj, dataList);
         end
     end
+end
+
+function dataList = applyNameFilter(dataList, nameFilter, dataPath)
+% keep (and order) the items of dataList whose name without extension is
+% in nameFilter
+    [~, stems] = cellfun(@fileparts, dataList, 'UniformOutput', false);
+    [found, loc] = ismember(nameFilter, stems);
+    if ~any(found)
+        error('BatchProcess:noMatchingFiles', ...
+            'None of the %d expected files found in %s.', numel(nameFilter), dataPath);
+    end
+    if ~all(found)
+        warning('BatchProcess:missingFiles', '%d expected file(s) not found in %s: %s', ...
+            sum(~found), dataPath, strjoin(nameFilter(~found), ', '));
+    end
+    dataList = dataList(loc(found));
 end
 
 function p = absPath(p)

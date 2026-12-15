@@ -10,3 +10,4 @@ settings.*
 /.envs/
 /libraries/
 /executable/
+/reference_materials/

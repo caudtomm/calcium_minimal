@@ -51,7 +51,10 @@ classdef RegistrationViewer
                 colIdx = mod(i-1, cols) + 1;
                 
                 % Insert the subsampled movie stack into the collage
-                collage((rowIdx-1)*x + (1:x), (colIdx-1)*y + (1:y), :) = subsampledStack;
+                % (files can differ in length: the collage is as long as
+                % the first one)
+                n = min(z, size(subsampledStack,3));
+                collage((rowIdx-1)*x + (1:x), (colIdx-1)*y + (1:y), 1:n) = subsampledStack(:,:,1:n);
             end
 
             collage = Movie(collage);
@@ -70,9 +73,9 @@ classdef RegistrationViewer
             % get file list and move to subject-datapath
             [fileList, numFiles] = obj.sj.getFileListInSubfolder(obj.folder);
             [fileList2, numFiles2] = obj.sj.getFileListInSubfolder(sourceFolder);
-            if numFiles~=obj.sj.getNTrials; warning( ...
+            if numFiles~=obj.sj.getNFiles; warning( ...
                     'Number of movies found  in the destination folder is different from the number of trials.'); end
-            if numFiles2~=obj.sj.getNTrials; warning( ...
+            if numFiles2~=obj.sj.getNFiles; warning( ...
                     'Number of movies found  in the source folder is different from the number of trials.'); end
 
             % initialize
@@ -209,10 +212,13 @@ classdef RegistrationViewer
 
             % get file list and move to subject-datapath
             [fileList, numFiles] = obj.sj.getFileListInSubfolder(obj.folder);
-            if numFiles~=obj.sj.getNTrials; warning('Number of movies found is different from the number of trials.'); end
+            if numFiles~=obj.sj.getNFiles; warning('Number of movies found is different from the number of trials.'); end
 
             % initialize
-            fbf_corr = zeros(obj.sj.getNFrames-1, numFiles); % [numFrames-1, trials]
+            % [numFrames-1, files]; files can differ in length (chunks of
+            % a continuous acquisition): shorter ones are padded with NaN
+            % (-> never flagged as failed)
+            fbf_corr = nan(max(obj.sj.getNFramesPerFile)-1, numFiles);
 
             % loop
             for i = 1:numFiles
@@ -224,7 +230,8 @@ classdef RegistrationViewer
                 % edges (effect of warping at the edge of the image).
                 % we take only the central portion of the image to estimate
                 % the frame-by-frame correlation.
-                fbf_corr(:,i) = avg_frame_correlation(movie.stack(buffer+1:end-buffer,buffer+1:end-buffer,:));
+                c = avg_frame_correlation(movie.stack(buffer+1:end-buffer,buffer+1:end-buffer,:));
+                fbf_corr(1:numel(c),i) = c;
             end
 
             % get image size

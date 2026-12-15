@@ -62,6 +62,15 @@ classdef Preprocessing
             cd(fullfiletol(loc.subject_datapath))
         end
 
+        function stems = subjectFileStems(obj)
+            % names (w/o extension) of the subject's movie files, in
+            % filelist order: every processing step keeps these names, so
+            % they select exactly the subject's movies in any stage folder
+            % (named like Subject.Tiff2Movie names the MAT conversions)
+            stems = arrayfun(@(f) extractBefore(f.name,'.'), obj.sj.filelist(:)', ...
+                'UniformOutput', false);
+        end
+
         function stage(obj, fmt, varargin)
             % announce a processing stage; applies obj.verbose
             pplog('quiet', ~obj.verbose);
@@ -138,7 +147,8 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(BasicMovieProcessor('replace_badperiods_with_nans'));
             b.init.description = "Replace bad periods with nans in raw trials";
-            b = b.setDataPath(datapath);            
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order
+            b = b.setDataPath(datapath);
             
             % run
             b = b.run;
@@ -160,7 +170,7 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(BasicMovieProcessor('clahe'));
             b.init.description = "CLAHE raw trials";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b = b.setDataPath(datapath);            
             
             % run
@@ -186,7 +196,7 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(BasicMovieProcessor('subtract_baseline'));
             b.init.description = "Removing baseline from registered raw trials";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b = b.setDataPath(datapath);
 
             % run
@@ -219,7 +229,7 @@ classdef Preprocessing
             b = BatchProcess(CorrectBidiScanning);
             b.init.description = "Correction of the bidirectional alignment artefact";
             b.init.detailed_description = "Based on the consensus transform across lines of the histeq reference image";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b = b.setDataPath(datapath); % only needed to get b.DataList - b.applyresults will set the new path anyway
             imgref = obj.sj.loadReferenceImg(obj.sj.locations.references.histeq);
             b.Processor = b.Processor.setReference(imgref);
@@ -296,7 +306,7 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(RigidRegistration);
             b.init.description = "Rigid alignment of CLAHEd raw trials to the CLAHEd reference image";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b = b.setDataPath(datapath);
             imgref = obj.sj.loadReferenceImg(obj.sj.locations.references.histeq);
             b.Processor.reference_img=imgref;
@@ -349,7 +359,7 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(RigidRegistration);
             b.init.description = "Rigid alignment of raw trials to the raw reference image";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b = b.setDataPath(datapath);
             imgref = obj.sj.reference_img;
             b.Processor.reference_img=imgref;
@@ -383,7 +393,7 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(OpticFlowRegistration);
             b.init.description = "OpticFlow alignment of raw trials to the rigidreg reference image";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b.keepOperationsInMemory = false; % warps stay on disk in inits/<hash>.mat
             b = b.setDataPath(datapath);
             imgref = obj.sj.reference_img;
@@ -421,7 +431,7 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(OpticFlowRegistration);
             b.init.description = "OpticFlow alignment of raw trials to the rigidreg reference image";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b.keepOperationsInMemory = false; % warps stay on disk in inits/<hash>.mat
             b = b.setDataPath(datapath);
             imgref = obj.sj.loadReferenceImg(obj.sj.locations.references.histeq);
@@ -507,9 +517,9 @@ classdef Preprocessing
             % folders
             [fileList, numFiles] = obj.sj.getFileListInSubfolder(datapath);
             [~, numFiles2] = obj.sj.getFileListInSubfolder(sourcepath);
-            if numFiles~=obj.sj.getNTrials; warning( ...
+            if numFiles~=obj.sj.getNFiles; warning( ...
                     'Number of movies found  in the destination folder is different from the number of trials.'); end
-            if numFiles2~=obj.sj.getNTrials; warning( ...
+            if numFiles2~=obj.sj.getNFiles; warning( ...
                     'Number of movies found  in the source folder is different from the number of trials.'); end
 
             % quality control of registration results in datapath
@@ -526,8 +536,9 @@ classdef Preprocessing
             
             % build 'results' array for operation
             results = cell(numFiles,1);
+            nfr = obj.sj.getNFramesPerFile; % QC pads shorter files with rows of false
             for i = 1:numFiles
-                op.fail_idx = putative_fails(:,i);
+                op.fail_idx = putative_fails(1:nfr(i),i);
                 op.preregmovie = fileList{i};
                 op.transforminit = fullfile(datapath,'inits',[initlist{i},'.mat']);
                 op.zscorethresh = th;
@@ -541,7 +552,7 @@ classdef Preprocessing
             b = BatchProcess(RegistrationCorrection);
             b.init.description = "Corrected registration results";
             b.init.detailed_description = "re-registered failed frames + added uncorrectable frames to badperiods";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT           
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b.results = results;
 
             % run
@@ -648,7 +659,7 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(ComponentReconstruction(op));
             b.init.description = "Subtract top bias-scored IC from fully registered trials";
-            b.includeFilter = [num2str(obj.sj.min_trialnum, '%05.f'),'.mat']; % include only actual trials, not the last batch run result MAT
+            b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b = b.setDataPath(datapath);            
             
             % run

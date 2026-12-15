@@ -18,6 +18,16 @@ cfg = loadWorkflowConfig('preprocessing');
 drive = cfg.drive;
 datafolder = cfg.datafolder;
 
+% The acquisition type is detected from the files in <subjectID>/orig_trials
+% (run checkPreprocessingInputs(subjectID,drive,datafolder) first):
+%  - <subjectID>_odor.csv present (new odor system): the tifs are chunks of
+%    ONE continuous acquisition; virtual trials and stimulation windows
+%    come from the log (p.sj.stim_series, absolute frames of the chunk
+%    concatenation). Valve names: <subjectID>_odor_stimtypes.csv.
+%  - legacy LabVIEW file <subjectID>_<first trial#>: one tif per trial.
+%  - neither: one continuous acquisition without stimulation.
+% Bad periods (<subjectID>_badperiods.csv) are always per movie file
+% (trial or chunk), with frames relative to that file.
 % --------
 subjectID = cfg.subjectID;
 group = cfg.group;

@@ -19,26 +19,33 @@ classdef PCAICA < MovieProcessing
             % execute
             [fileList, numFiles] = subject.getFileListInSubfolder(folder);
             megabadperiods = [];
+            offset = 0; % frames (after downsampling) of the files so far
             for i = 1:numFiles
                 disp(['Iter: #',num2str(i)])
                 disp(['Loading ... ',fileList{i}])
                 movie = robust_io('load',fileList{i}).movie; % loads 'movie' of type Movie
-                
+
                 % downsample in time
                 movie = BasicMovieProcessor('downsamplet',movie).run('factor',downsamplefactor).data_processed;
 
                 if i==1
-                    totalnfr = movie.nfr*numFiles;
+                    % estimate (files can differ in length, e.g. chunks of
+                    % a continuous acquisition): grown or trimmed below
+                    totalnfr = sum(ceil(subject.getNFramesPerFile/downsamplefactor));
                     megastack = zeros(movie.h,movie.w,totalnfr);
                 end
-                idx = [1:movie.nfr] + movie.nfr*(i-1);
+                idx = offset + (1:movie.nfr);
                 thisbadperiods = movie.badperiods;
-                thisbadperiods(:,2:3) = thisbadperiods(:,2:3) + movie.nfr*(i-1);
+                if ~isempty(thisbadperiods)
+                    thisbadperiods(:,2:3) = thisbadperiods(:,2:3) + offset;
+                end
                 megastack(:,:,idx) = movie.stack;
                 megabadperiods = [megabadperiods; thisbadperiods];
+                offset = offset + movie.nfr;
 
                 disp('//////////////')
             end
+            megastack(:,:,offset+1:end) = [];
             movie_result = movie;
             movie_result.badperiods = megabadperiods;
             movie_result.stack = megastack;

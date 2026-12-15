@@ -21,6 +21,14 @@ classdef Subject
         stim_series
         ch2stimtype_map
 
+        % 'trials'     : one movie file per trial (legacy LabVIEW odor system)
+        % 'continuous' : movie files are consecutive chunks of one
+        %                continuous acquisition; virtual trials are rows of
+        %                stim_series, in absolute frames of the chunk
+        %                concatenation (empty if there was no stimulation)
+        acquisition_mode char = 'trials'
+        file_nfr double = [] % number of frames of each movie file (filelist order)
+
         % fspecs
         imaging_date
         owner char
@@ -57,13 +65,18 @@ classdef Subject
             files = dir(fullfiletol(loc.general_datapath, relative_pathin, ...
                 strcat('*.',loc.datafile_ext)));
 
-            % order by trial number
+            % order by trial (= ScanImage acquisition) number, then by
+            % ScanImage file counter (chunk number, the number following
+            % it): <...>_<acq#>_<chunk#>.tif
             n = nan(numel(files),1);
+            chunk = zeros(numel(files),1);
             for i_f = 1:numel(files)
                 file = files(i_f);
                 fspecs = getFileNameSpecs(file.name);
                 if isnumeric(fspecs.trial_num) && isscalar(fspecs.trial_num)
                     n(i_f) = fspecs.trial_num;
+                    c = str2double(regexp(fspecs.extra, '^\d+', 'match', 'once'));
+                    if ~isnan(c); chunk(i_f) = c; end
                 end
             end
 
@@ -75,6 +88,7 @@ classdef Subject
                     'files, which are ignored:\n%s'], strjoin({files(unparsed).name},'\n'))
                 files(unparsed) = [];
                 n(unparsed) = [];
+                chunk(unparsed) = [];
             end
             if isempty(files)
                 error('No valid *.%s trial files found in: %s', loc.datafile_ext, ...
@@ -82,20 +96,69 @@ classdef Subject
             end
 
             min_trialnum = min(n); n=n-min_trialnum+1;
-            [~,idx] = sort(n); trialnum = n(idx);
+            [~,idx] = sortrows([n, chunk]); trialnum = n(idx);
             files = files(idx);
         end
-        
-        % Method to read series of stimuli (output file of LabVIEW odor 
-        % system control script)
-        function [stim_series, ch2stimtype_map] = setStimSeries(obj)
-            loc = obj.locations;
-            fname = strcat(loc.subject_ID,'_',num2str(obj.min_trialnum, '%05.f'));
-            FileIn = fullfiletol(loc.subject_datapath,loc.orig_trials,fname);
-            [stim_series, ch2stimtype, ch2stimtype_map] = read_stim_series(FileIn);
-            stim_series = horzcat(array2table(stim_series, ...
-                'VariableNames',{'trialnum' 'odor_channel' 'frame_onset','frame_offset'}), ...
-                cell2table(ch2stimtype,'VariableNames',{'stimulus'}));
+
+        % Method to read series of stimuli: the LabVIEW odor system output
+        % (mode 'trials') or the new odor system log (mode 'continuous')
+        function [stim_series, ch2stimtype_map] = setStimSeries(obj, stimfile, mapfile)
+            switch obj.acquisition_mode
+                case 'trials'
+                    [stim_series, ch2stimtype, ch2stimtype_map] = read_stim_series(stimfile);
+                    stim_series = horzcat(array2table(stim_series, ...
+                        'VariableNames',{'trialnum' 'odor_channel' 'frame_onset','frame_offset'}), ...
+                        cell2table(ch2stimtype,'VariableNames',{'stimulus'}));
+
+                case 'continuous'
+                    if isempty(stimfile) % acquisition without stimulation
+                        stim_series = table('Size',[0 8], ...
+                            'VariableTypes',{'double','double','double','double','double','double','cell','cell'}, ...
+                            'VariableNames',{'trialnum','odor_channel','frame_onset','frame_offset', ...
+                            'trial_start','trial_end','start_time','stimulus'});
+                        ch2stimtype_map = {};
+                        return
+                    end
+                    stim_series = read_odor_log(stimfile, obj.framerate);
+                    ch2stimtype_map = read_stimtype_map(mapfile);
+                    stimulus = repmat({''}, height(stim_series), 1);
+                    hasodor = ~isnan(stim_series.odor_channel);
+                    if any(stim_series.odor_channel(hasodor) > numel(ch2stimtype_map))
+                        error('Valve %d is used in %s, but %s names only %d stimuli.', ...
+                            max(stim_series.odor_channel), stimfile, mapfile, numel(ch2stimtype_map))
+                    end
+                    stimulus(hasodor) = ch2stimtype_map(stim_series.odor_channel(hasodor));
+                    stim_series.stimulus = stimulus;
+
+                otherwise
+                    error('Unknown acquisition mode: %s', obj.acquisition_mode)
+            end
+        end
+
+        % Method to check (continuous acquisitions) that the virtual trials
+        % of the odor log fit in the frames actually recorded
+        function obj = checkStimSeriesAgainstFrames(obj)
+            if ~strcmp(obj.acquisition_mode,'continuous') || isempty(obj.stim_series) ...
+                    || height(obj.stim_series) == 0 || isempty(obj.file_nfr)
+                return
+            end
+            total = sum(obj.file_nfr);
+            needed = obj.stim_series.trial_end(end);
+            if needed > total
+                incomplete = find(obj.stim_series.trial_end > total);
+                warning(['The odor log spans %d frames, but only %d were recorded: trial(s) %s ' ...
+                    'are cut short (trial_end clipped to the last frame).'], ...
+                    needed, total, mat2str(incomplete'))
+                obj.stim_series.trial_end(incomplete) = total;
+                nostim = obj.stim_series.frame_offset > total;
+                if any(nostim)
+                    warning('The stimulation window of trial(s) %s was not (fully) recorded.', ...
+                        mat2str(find(nostim)'))
+                end
+            elseif total > needed
+                fprintf('%d recorded frames after the end of the last trial (frame %d) are not part of any trial.\n', ...
+                    total - needed, needed);
+            end
         end
 
         % Method to read imaging metadata from scanimage-a
@@ -124,11 +187,22 @@ classdef Subject
             fs = obj.framerate;
             % obj.odor_delay is in seconds
             
+            % i_file: movie file (mode 'trials') or virtual trial (mode
+            % 'continuous'). Frames are always relative to the trial start.
             if ~exist('i_file','var'); i_file = 1; end
-            stim_on = obj.stim_series.frame_onset(i_file) + obj.odor_delay*fs;
-            stim_off = obj.stim_series.frame_offset(i_file) + obj.odor_delay*fs;
+            nfr_trial = obj.scanimage_metadata.numberframes;
+            trial_offset = 0;
+            if strcmp(obj.acquisition_mode,'continuous')
+                if height(obj.stim_series) == 0
+                    error('This continuous acquisition has no stimulation (no odor log).')
+                end
+                trial_offset = obj.stim_series.trial_start(i_file) - 1;
+                nfr_trial = obj.stim_series.trial_end(i_file) - trial_offset;
+            end
+            stim_on = obj.stim_series.frame_onset(i_file) - trial_offset + obj.odor_delay*fs;
+            stim_off = obj.stim_series.frame_offset(i_file) - trial_offset + obj.odor_delay*fs;
             f0_window = [1, stim_on-10];
-            response_window = floor([stim_on,stim_off] + obj.odor_delay*fs);
+            response_window = floor([stim_on,stim_off]); % stim_on/off already include odor_delay
 
             switch mode
                 case 'frames'
@@ -137,9 +211,9 @@ classdef Subject
                     stim_on = max([0, stim_on/fs]);
                     stim_off = max([0, stim_off/fs]);
                     f0_window = [max([0, f0_window(1)/fs]), ...
-                        min([obj.scanimage_metadata.numberframes, f0_window(2)/fs])];
+                        min([nfr_trial, f0_window(2)/fs])];
                     response_window = [max([0, response_window(1)/fs]), ...
-                        min([obj.scanimage_metadata.numberframes, response_window(2)/fs])];
+                        min([nfr_trial, response_window(2)/fs])];
                 otherwise
                     error('Specified stimulus-triggered timestamps extraction mode is unknown.')
             end
@@ -175,8 +249,26 @@ classdef Subject
             obj.name = name;
             obj.group = group;
             [obj.filelist, obj.trialnum, obj.min_trialnum] = obj.setFileList();
-            [obj.stim_series, obj.ch2stimtype_map] = obj.setStimSeries();
+            [obj.acquisition_mode, stimfile, mapfile] = detectAcquisitionMode( ...
+                fullfiletol(locations.subject_datapath, locations.orig_trials), ...
+                locations.subject_ID, obj.min_trialnum);
             [obj.framerate, obj.scanimage_metadata] = obj.setScanimageMetadata();
+            [obj.stim_series, obj.ch2stimtype_map] = obj.setStimSeries(stimfile, mapfile);
+            switch obj.acquisition_mode
+                case 'continuous'
+                    % files are chunks, not trials: number them by position
+                    obj.trialnum = (1:numel(obj.filelist))';
+                    if isempty(stimfile)
+                        fprintf(['\nContinuous acquisition (%d movie chunks) WITHOUT stimulation: ' ...
+                            'no %s_odor.csv found.\n\n'], numel(obj.filelist), locations.subject_ID);
+                    else
+                        fprintf('\nContinuous acquisition: %d movie chunks, %d virtual trials (%s).\n\n', ...
+                            numel(obj.filelist), height(obj.stim_series), stimfile);
+                    end
+                case 'trials'
+                    fprintf('\nOne movie file per trial: %d trials (%s).\n\n', ...
+                        numel(obj.filelist), stimfile);
+            end
 
             try
                 [obj.reference_img, obj.reference_img_meta] = ...
@@ -198,6 +290,8 @@ classdef Subject
             singletrial_meta = obj.loadSingletrialMeta();
             s.singletrial_meta = singletrial_meta;
             robust_io('save',fullfiletol(obj.locations.subject_datapath,'singletrial_meta.mat'),s,'-v7.3');
+            obj.file_nfr = cellfun(@(m) m.nfr, singletrial_meta(:));
+            obj = obj.checkStimSeriesAgainstFrames();
             obj.singletrial_meta = cell(size(singletrial_meta));
             obj.singletrial_meta(1) = singletrial_meta(1);
             clear singletrial_meta
@@ -385,11 +479,11 @@ classdef Subject
                 input_folder = obj.locations.orig_trials;
             end
             if ~exist('interval','var') || isempty(interval)
-                interval = 1:obj.getNFrames;
+                interval = []; % all frames of each file
             end
             imHeight = obj.singletrial_meta{1}.h;
             imWidth = obj.singletrial_meta{1}.w;
-            nTrials = obj.getNTrials;
+            nTrials = obj.getNFiles;
             localCorr = nan(imHeight,imWidth,nTrials);
 
             % move to input folder
@@ -407,7 +501,11 @@ classdef Subject
                 if ~q; disp(filenames{i_file}); end
                 % assumes that filenames refer to physiological Movie's
                 m = robust_io('load',filenames{i_file},'movie').movie;
-                M = m.stack(:,:,interval);
+                if isempty(interval)
+                    M = m.stack;
+                else % files can differ in length (chunks of a continuous acquisition)
+                    M = m.stack(:,:,interval(interval <= size(m.stack,3)));
+                end
                 localCorr(:,:,i_file) = computeLocalCorrelationMap(M);
                 if q; send(dq, 1); end
             end
@@ -447,7 +545,7 @@ classdef Subject
                 obj 
                 input_folder = obj.locations.orig_trials
             end
-            ntrials = obj.getNTrials;
+            ntrials = obj.getNFiles;
             anatomy = nan(height(obj.reference_img),width(obj.reference_img),ntrials);
             
             % move to input folder
@@ -554,12 +652,34 @@ classdef Subject
 
         %% Getter methods
 
+        % number of (virtual) trials: movie files in mode 'trials', rows
+        % of stim_series in mode 'continuous'
         function n = getNTrials(obj)
+            if strcmp(obj.acquisition_mode,'continuous')
+                n = height(obj.stim_series);
+            else
+                n = numel(obj.filelist);
+            end
+        end
+
+        % number of movie files (= trials in mode 'trials', chunks in mode
+        % 'continuous')
+        function n = getNFiles(obj)
             n = numel(obj.filelist);
         end
 
+        % number of frames of the FIRST movie file
         function L = getNFrames(obj)
             L = obj.singletrial_meta{1}.nfr;
+        end
+
+        % number of frames of each movie file (column, filelist order)
+        function nfr = getNFramesPerFile(obj)
+            if numel(obj.file_nfr) == numel(obj.filelist)
+                nfr = obj.file_nfr(:);
+            else % subjects created before file_nfr existed: equal lengths
+                nfr = repmat(obj.getNFrames, numel(obj.filelist), 1);
+            end
         end
 
         % Method to set list of files

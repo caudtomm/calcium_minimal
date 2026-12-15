@@ -19,7 +19,10 @@ function [ok, report] = checkPreprocessingInputs(subjectID, drive, datafolder, o
 %                        (default false).
 %   expected_framerate : framerate [Hz] that read_stim_series assumes when
 %                        converting the (hardcoded) stimulus timing to
-%                        frames (default 7.67).
+%                        frames (default 7.67). Legacy layout only.
+%
+%   In continuous acquisitions, quick does not apply to frame counts: they
+%   are read for all chunks, to place the virtual trials of the odor log.
 %
 % OUTPUTS
 %   ok     : true if no ERROR-level check failed (WARNINGs are allowed).
@@ -29,10 +32,19 @@ function [ok, report] = checkPreprocessingInputs(subjectID, drive, datafolder, o
 % EXPECTED LAYOUT  (<S> = subjectID, <N0> = lowest trial number, %05d)
 %   <drive>/<datafolder>/<S>/
 %     orig_trials/
+%     either CONTINUOUS acquisition (new odor system; see detectAcquisitionMode)
+%       <S>_<acq#>_<chunk#>.tif       consecutive chunks of one acquisition
+%       <S>_odor.csv                  odor-system log (virtual trials); if
+%                                     absent: acquisition without stimulation
+%       <S>_odor_stimtypes.csv        valve -> stimulus name map
+%       <ini named in the log>        odor-system protocol (opt., cross-check)
+%       <S>_badperiods.csv            [chunk_idx, start_fr, end_fr] (opt.)
+%     or one file per trial (LEGACY LabVIEW odor system)
 %       <S>_<trial#>_<chunk#>.tif     one file per trial, ScanImage TIFF
 %       <S>_<N0>                      stimulus series (LabVIEW, no ext.)
 %       <S>_<N0>_stimtypes.csv        channel -> stimulus name map
 %       <S>_badperiods.csv            [trial_idx, start_fr, end_fr] (opt.)
+%     in both cases
 %       PMToff_metadata.json          PMT-off frames (for traces)
 %       noLight_metadata.json         no-light frames (for traces)
 %     references/rawtrials/
@@ -110,62 +122,76 @@ if isempty(names)
     finish(); return
 end
 
-% parse trial numbers exactly like Subject.setFileList
-n = nan(numel(names),1); fspecs = cell(numel(names),1);
+% parse trial (acquisition) and chunk numbers exactly like Subject.setFileList
+n = nan(numel(names),1); chunk = zeros(numel(names),1); fspecs = cell(numel(names),1);
 for i = 1:numel(names)
     fspecs{i} = getFileNameSpecs(names{i});
     t = fspecs{i}.trial_num;
-    if isnumeric(t) && isscalar(t); n(i) = t; end
+    if isnumeric(t) && isscalar(t)
+        n(i) = t;
+        c = str2double(regexp(fspecs{i}.extra, '^\d+', 'match', 'once'));
+        if ~isnan(c); chunk(i) = c; end
+    end
 end
 if any(isnan(n))
-    add('WARN','trial file names', ['Trial number not parseable (expected ' ...
-        'owner_date_line_subject_region_stimtype_method_<trial#>[_extra].%s); ' ...
+    add('WARN','movie file names', ['Trial/acquisition number not parseable (expected ' ...
+        'owner_date_line_subject_region_stimtype_method_<acq#>_<chunk#>.%s); ' ...
         'these files are ignored: %s'], ext, strjoin(names(isnan(n)),', '));
 end
-names = names(~isnan(n)); fspecs = fspecs(~isnan(n)); n = n(~isnan(n));
+keep = ~isnan(n);
+names = names(keep); fspecs = fspecs(keep); n = n(keep); chunk = chunk(keep);
 if isempty(names)
-    add('ERROR','trial files', 'No trial file with a parseable name.');
+    add('ERROR','movie files', 'No movie file with a parseable name.');
     finish(); return
 end
-[n, idx] = sort(n); names = names(idx); fspecs = fspecs(idx);
+[~, idx] = sortrows([n, chunk]); names = names(idx); fspecs = fspecs(idx); n = n(idx); chunk = chunk(idx);
 N = numel(names);
-min_trialnum = n(1);
-add('OK','trial files', '%d trials found (trial numbers %d..%d).', N, n(1), n(end));
+min_trialnum = min(n);
 
-if numel(unique(n)) < N
-    dup = unique(n(diff(n)==0));
-    add('ERROR','trial numbers', ['Duplicate trial numbers (%s): each trial must be ' ...
-        'ONE file (e.g. ScanImage split files must be merged).'], mat2str(dup'));
-end
-if numel(unique(n)) == N && any(diff(n) ~= 1)
-    add('WARN','trial numbers', ['Trial numbers are not contiguous (%s). Trials are ' ...
-        'matched to stimulus-series rows and to badperiods column 1 by POSITION, so ' ...
-        'make sure those files skip the same trials.'], mat2str(n'));
+% how files relate to trials (same rule as the Subject constructor)
+[mode, stimfile, mapfile] = detectAcquisitionMode(origdir, subjectID, min_trialnum);
+iscont = strcmp(mode, 'continuous');
+
+if iscont
+    add('OK','movie files', '%d chunks of one continuous acquisition (acquisition #%s, chunks %d..%d).', ...
+        N, mat2str(unique(n)'), chunk(1), chunk(end));
+    if numel(unique(n)) > 1
+        add('WARN','acquisition numbers', ['Files come from several ScanImage acquisitions (%s), ' ...
+            'but are treated as consecutive chunks of ONE continuous acquisition (in this ' ...
+            'order). Any gap between acquisitions shifts all later trial frames.'], mat2str(unique(n)'));
+    end
+    if size(unique([n chunk],'rows'),1) < N
+        add('ERROR','chunk numbers', 'Duplicate acquisition/chunk number pairs: the chunk order is ambiguous.');
+    elseif any(diff(chunk(n == n(1))) ~= 1)
+        add('WARN','chunk numbers', ['Chunk numbers are not contiguous (%s): a missing chunk ' ...
+            'shifts all later trial frames.'], mat2str(chunk'));
+    end
+else
+    add('OK','trial files', '%d trials found (trial numbers %d..%d).', N, n(1), n(end));
+    if numel(unique(n)) < N
+        dup = unique(n(diff(n)==0));
+        add('ERROR','trial numbers', ['Duplicate trial numbers (%s): each trial must be ' ...
+            'ONE file (e.g. ScanImage split files must be merged).'], mat2str(dup'));
+    end
+    if numel(unique(n)) == N && any(diff(n) ~= 1)
+        add('WARN','trial numbers', ['Trial numbers are not contiguous (%s). Trials are ' ...
+            'matched to stimulus-series rows and to badperiods column 1 by POSITION, so ' ...
+            'make sure those files skip the same trials.'], mat2str(n'));
+    end
 end
 
 wrongprefix = names(~startsWith(names, [subjectID,'_']));
 if ~isempty(wrongprefix)
-    add('WARN','trial file names', 'Do not start with "%s_": %s', subjectID, strjoin(wrongprefix,', '));
+    add('WARN','movie file names', 'Do not start with "%s_": %s', subjectID, strjoin(wrongprefix,', '));
 end
-
-% every processing step after replaceBadPeriodsWithNans only picks files
-% ending in <min_trialnum %05.f>.mat (BatchProcess.includeFilter)
-filt = num2str(min_trialnum,'%05.f');
 stems = cellfun(@(f) f.fname, fspecs, 'UniformOutput', false);
-excluded = names(~endsWith(stems, filt));
-if ~isempty(excluded)
-    add('ERROR','trial file names', ['Processing steps after bad-period removal only ' ...
-        'include files whose name ends in "%s.%s" (includeFilter built from the lowest ' ...
-        'trial number). These trials would silently drop out: %s'], filt, ext, strjoin(excluded,', '));
-end
 
 % pre-existing MAT conversions
 mats = allnames(endsWith(allnames,'.mat'));
 if ~isempty(mats)
     add('WARN','orig_trials MAT files', ['%d .mat file(s) already in orig_trials. Tiff2Movie ' ...
-        'SKIPS trials whose .mat exists, so bad periods edited since then are NOT applied; ' ...
-        'and replaceBadPeriodsWithNans processes EVERY .mat in this folder. Delete them for ' ...
-        'a clean run: %s'], numel(mats), strjoin(mats,', '));
+        'SKIPS movies whose .mat exists, so bad periods edited since then are NOT applied. ' ...
+        'Delete them for a clean run: %s'], numel(mats), strjoin(mats,', '));
 end
 
 % other files that find_daughter_file could confuse with a trial file
@@ -180,28 +206,32 @@ for i = 1:N
 end
 
 %% 3. TIFF headers (frame size, frame count, ScanImage settings) ----------
-h = nan(N,1); w = nan(N,1); nfr = nan(N,1);
-toread = 1:N; if opts.quick; toread = 1; end
+h = nan(N,1); w = nan(N,1); nfr = nan(N,1); fs = NaN;
+% continuous: frame counts of ALL chunks are needed to place the trials
+toread = 1:N; if opts.quick && ~iscont; toread = 1; end
 for i = toread
     try
         info = imfinfo(fullfiletol(origdir, names{i}));
         h(i) = info(1).Height; w(i) = info(1).Width; nfr(i) = numel(info);
-        if i == 1; checkScanimageHeader(info(1)); end
+        if i == 1; fs = checkScanimageHeader(info(1)); end
     catch ME
         add('ERROR','TIFF read', 'Cannot read %s: %s', names{i}, ME.message);
     end
 end
 if ~isnan(nfr(1))
-    add('OK','TIFF headers', 'Trial 1: %d x %d px, %d frames.', h(1), w(1), nfr(1));
+    add('OK','TIFF headers', 'File 1: %d x %d px, %d frames.', h(1), w(1), nfr(1));
 end
 rd = toread(~isnan(nfr(toread)));
 if numel(rd) > 1
     badsize = rd(h(rd) ~= h(rd(1)) | w(rd) ~= w(rd(1)));
     if ~isempty(badsize)
-        add('ERROR','frame size', 'Differs from trial 1 (%dx%d) in: %s', h(rd(1)), w(rd(1)), strjoin(names(badsize),', '));
+        add('ERROR','frame size', 'Differs from file 1 (%dx%d) in: %s', h(rd(1)), w(rd(1)), strjoin(names(badsize),', '));
     end
     badlen = rd(nfr(rd) ~= nfr(rd(1)));
-    if ~isempty(badlen)
+    if iscont
+        add('OK','frame count', '%d frames in total (%s per chunk).', sum(nfr(rd)), ...
+            mat2str(unique(nfr(rd))'));
+    elseif ~isempty(badlen)
         add('ERROR','frame count', ['Differs from trial 1 (%d frames) in: %s. Local-correlation ' ...
             'maps and traces assume equal-length trials.'], nfr(rd(1)), ...
             strjoin(arrayfun(@(k) sprintf('%s (%d)',names{k},nfr(k)), badlen, 'UniformOutput', false), ', '));
@@ -210,15 +240,22 @@ end
 nfr_ref = nfr(1); % frame count used to validate frame ranges below
 
 %% 4. stimulus series --------------------------------------------------------
-stimfile = fullfiletol(origdir, [subjectID,'_',filt]);
-mapfile = [stimfile,'_stimtypes.csv'];
-if ~isfile(stimfile)
-    alt = dir([stimfile,'.*']); alt = setdiff({alt.name}, {[subjectID,'_',filt,'_stimtypes.csv']});
-    msg = sprintf('Not found: %s_%s (file WITHOUT extension, named after the subjectID and the lowest trial number).', subjectID, filt);
-    if ~isempty(alt); msg = [msg, ' Similar files present: ', strjoin(alt,', ')]; end
-    add('ERROR','stimulus series', '%s', msg);
+if iscont && isempty(stimfile)
+    % (also what a legacy subject whose LabVIEW file is missing looks like)
+    add('WARN','stimulus series', ['Neither %s_odor.csv (odor log) nor %s_%s (legacy LabVIEW ' ...
+        'file) found: treated as ONE continuous acquisition WITHOUT stimulation.'], ...
+        subjectID, subjectID, num2str(min_trialnum,'%05.f'));
+    % acquisitions without stimulation are named with stim_type 'idle'
+    sid_stimtype = getFileNameSpecs(subjectID).stim_type;
+    if ~strcmp(sid_stimtype, 'idle')
+        add('WARN','stimulus series', ['No odor log, but the stimulus type parsed from the ' ...
+            'subjectID is "%s", not "idle": is the odor log (or legacy stimulus file) missing?'], ...
+            sid_stimtype);
+    end
+elseif iscont
+    checkOdorLog(stimfile, mapfile);
 elseif ~isfile(mapfile)
-    add('ERROR','stimulus types', 'Not found: %s_%s_stimtypes.csv', subjectID, filt);
+    add('ERROR','stimulus types', 'Not found: %s', mapfile);
 else
     try
         stim = read_stim_series(stimfile);
@@ -385,7 +422,62 @@ finish();
         good = true;
     end
 
-    function checkScanimageHeader(info)
+    function checkOdorLog(logfile, mapf)
+        item = 'odor log';
+        if isnan(fs)
+            add('ERROR', item, 'No framerate in the TIFF header: trial frames cannot be inferred.');
+            return
+        end
+        try
+            [stim, li] = read_odor_log(logfile, fs, 'quiet', true);
+        catch ME
+            add('ERROR', item, 'read_odor_log fails: %s', ME.message); return
+        end
+        for k = 1:numel(li.issues); add('WARN', item, '%s', li.issues{k}); end
+        if isempty(li.ini_file)
+            add('WARN', item, 'No ini file next to the log: protocol not cross-checked.');
+        end
+        add('OK', item, ['%d virtual trials, valves %s, %d frames (%.1f min) at %.3f Hz ' ...
+            '(log implies %.3f Hz).'], height(stim), mat2str(unique(stim.odor_channel(~isnan(stim.odor_channel)))'), ...
+            li.total_frames, li.total_frames/fs/60, fs, li.fs_log);
+
+        % trials vs recorded frames
+        if all(~isnan(nfr))
+            total = sum(nfr);
+            if li.total_frames > total
+                cut = find(stim.trial_end > total)';
+                add('WARN', item, ['The log spans %d frames, but only %d are recorded: trial(s) %s ' ...
+                    'are cut short.'], li.total_frames, total, mat2str(cut));
+            elseif total - li.total_frames > 0
+                add('OK', item, '%d recorded frames after the last trial are not part of any trial.', ...
+                    total - li.total_frames);
+            end
+        end
+
+        % stimulus names
+        if ~isfile(mapf)
+            add('ERROR','stimulus types', 'Not found: %s (valve -> stimulus name, row k = valve k).', mapf);
+            return
+        end
+        try
+            map = read_stimtype_map(mapf);
+            used = stim.odor_channel(~isnan(stim.odor_channel));
+            if any(used > numel(map))
+                add('ERROR','stimulus types', '%s names %d stimuli, but valve %d is used.', ...
+                    mapf, numel(map), max(used));
+            else
+                add('OK','stimulus types', '%s', strjoin(strcat('V', ...
+                    arrayfun(@num2str, unique(used)', 'UniformOutput', false), '=', ...
+                    map(unique(used))'), ', '));
+            end
+        catch ME
+            add('ERROR','stimulus types', 'Cannot read %s: %s', mapf, ME.message);
+        end
+        checkStimtypesOrder(mapf);
+    end
+
+    function fs = checkScanimageHeader(info)
+        fs = NaN;
         txt = '';
         if isfield(info,'Software') && ischar(info.Software); txt = [txt, info.Software]; end
         if isfield(info,'ImageDescription') && ischar(info.ImageDescription); txt = [txt, info.ImageDescription]; end
@@ -394,7 +486,7 @@ finish();
             add('WARN','ScanImage header', 'Framerate not found in the TIFF header (Movie.fs may be empty).');
         else
             fs = str2double(tok{1});
-            if abs(fs - opts.expected_framerate) > 0.05
+            if ~iscont && abs(fs - opts.expected_framerate) > 0.05
                 add('WARN','framerate', ['%.3f Hz, but read_stim_series hardcodes stimulus ' ...
                     'on/off at floor(30*7.67) / floor(50*7.67) frames: stimulus timing will be off.'], fs);
             end
@@ -462,10 +554,11 @@ finish();
         end
         nerr0 = sum(strcmp({report.level},'ERROR'));
         if any(B(:,1) < 1 | B(:,1) > N)
-            msg = sprintf('Column 1 must be the trial POSITION 1..%d (not the trial number); found %s.', ...
+            msg = sprintf(['Column 1 must be the movie file POSITION 1..%d (trial in legacy data, ' ...
+                'chunk in continuous acquisitions; not the trial number); found %s.'], ...
                 N, mat2str(unique(B(B(:,1)<1 | B(:,1)>N,1))'));
             add('ERROR', item, '%s', msg);
-        elseif min_trialnum ~= 1
+        elseif ~iscont && min_trialnum ~= 1
             add('WARN', item, ['Lowest trial number is %d: column 1 is interpreted as POSITION ' ...
                 '(1 = trial %d), make sure it is not the trial number.'], min_trialnum, min_trialnum);
         end
