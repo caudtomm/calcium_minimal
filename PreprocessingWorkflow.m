@@ -4,6 +4,24 @@
 
 clear all
 
+%% locations and inputs check
+% data locations and subject come from workflow_config.json in the pwd
+% (see workflow_config.example.json in the codebase root)
+cfg = loadWorkflowConfig('preprocessing');
+drive = cfg.drive;
+datafolder = cfg.datafolder;
+subjectID = cfg.subjectID;
+
+cd(fullfile(drive,datafolder,subjectID))
+
+%% bad period inference
+
+ref_img = retrieve_ref;
+[isbadframe, selection] = runBadPeriodInference('orig_trials','reference_img',ref_img);
+
+%%
+checkPreprocessingInputs(subjectID,drive,datafolder,'quick',true)
+
 %% startup preprocessing
 p = Preprocessing;
 
@@ -12,11 +30,6 @@ p.autosave = true;
 p.verbose = false; % only stage headers, progress bars and (deduplicated) warnings
 
 %% create or load fish (autosaving never applies to subject creation)
-% data locations and subject come from workflow_config.json in the pwd
-% (see workflow_config.example.json in the codebase root)
-cfg = loadWorkflowConfig('preprocessing');
-drive = cfg.drive;
-datafolder = cfg.datafolder;
 
 % The acquisition type is detected from the files in <subjectID>/orig_trials
 % (run checkPreprocessingInputs(subjectID,drive,datafolder) first):
