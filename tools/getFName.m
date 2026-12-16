@@ -21,7 +21,7 @@ elseif ~isempty(extractBefore(fname, '/'))
     fpath = flip(extractAfter(flip(fname),'/'));
     fname = extractAfter(fname, strcat(fpath,'/'));
 else
-    warning('File path not found: left blank.')
+    //warning('File path not found: left blank.')
     return
 end
 
