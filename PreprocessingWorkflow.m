@@ -4,7 +4,7 @@
 
 clear all
 
-%% locations and inputs check
+%% locations
 % data locations and subject come from workflow_config.json in the pwd
 % (see workflow_config.example.json in the codebase root)
 cfg = loadWorkflowConfig('preprocessing');
@@ -14,7 +14,7 @@ subjectID = cfg.subjectID;
 
 cd(fullfile(drive,datafolder,subjectID))
 
-%% bad period inference
+%% bad period inference (manual input required)
 
 % raw reference from references/rawtrials/metadata.json, saved as a Snippet
 % in references/rawtrials/<movie name>.mat (picked up by the Subject later)
@@ -26,7 +26,7 @@ loc = loc.setDrive(drive);
 
 [isbadframe, selection] = runBadPeriodInference('orig_trials','reference_img',ref_img);
 
-%%
+%% input checks (manual check required)
 checkPreprocessingInputs(subjectID,drive,datafolder,'quick',true)
 
 %% startup preprocessing
@@ -36,7 +36,7 @@ p = Preprocessing;
 p.autosave = true;
 p.verbose = false; % only stage headers, progress bars and (deduplicated) warnings
 
-%% create or load fish (autosaving never applies to subject creation)
+%% create fish (autosaving never applies to subject creation)
 
 % The acquisition type is detected from the files in <subjectID>/orig_trials
 % (run checkPreprocessingInputs(subjectID,drive,datafolder) first):
@@ -54,8 +54,7 @@ group = cfg.group;
 odordelay = cfg.odordelay;
 p = p.createSubject(subjectID,group,drive,datafolder,odordelay);
 
-% or
-
+%% load fish
 load('fish1.mat')
 fish1.locations = fish1.locations.setDrive(drive);
 fish1.locations = fish1.locations.setDataFolder(datafolder);
@@ -79,7 +78,7 @@ p = p.correctBidiScanningHisteq2Raw;
 % p = p.updateSubject(src);
 
 % FOR TESTING
-% % can run anywhere
+% % can run anywhereedit 
 % p = p.allRigidReg;
 % 
 % % needs to run on windows (best use FAIM Workstations)
