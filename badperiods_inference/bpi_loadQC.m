@@ -46,7 +46,14 @@ if all(isfinite(tn)) && numel(unique(tn)) == K
     files = files(ord);
     qcs = qcs(ord);
 else
-    if K > 1
+    % chunks of one continuous acquisition share the trial number: nothing to
+    % report if the files are already in trial/chunk order
+    ordered = false;
+    try
+        ordered = isequal(bpi_trialPositions(files), (1:K)');
+    catch
+    end
+    if K > 1 && ~ordered
         warning('bpi_loadQC:order', ...
             'Trial numbers missing or not unique: trials are concatenated in the given file order.');
     end

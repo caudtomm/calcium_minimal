@@ -9,8 +9,15 @@ function varargout = pplog(cmd, varargin)
 %   pplog('start', n, label)    start a progress bar over n items (quiet mode only)
 %   pplog('tick')               advance the bar by one item
 %   pplog('done')               close the bar
+%   pplog('pool')               start the parallel pool now if needed (quiet mode
+%                               only), so that its messages don't break the bar.
+%                               Call before 'start'.
 %   q = pplog('queue')          parallel.pool.DataQueue whose send(q,1) ticks
-%                               the bar (use inside parfor)
+%                               the current bar (use inside parfor; call after
+%                               'start'). Sending text prints it as a warning.
+%   pplog('worker', tf, q)      inside parfor: apply quiet mode tf on the worker
+%                               and route its captured warnings through queue q
+%                               (no effect in iterations run by the client)
 %   [out...] = pplog('run', fn) run fn(). In quiet mode its console output is
 %                               captured: each distinct warning is printed
 %                               once, and on error the last lines of output
@@ -21,7 +28,8 @@ function varargout = pplog(cmd, varargin)
     persistent S
     if isempty(S)
         S = struct('quiet',false, 'capturing',false, 'n',0, 'i',0, ...
-            'label','', 't0',uint64(0), 'barlen',0, 'seenwarn',{{}});
+            'label','', 't0',uint64(0), 'barlen',0, 'seenwarn',{{}}, ...
+            'id',0, 'sink',[]);
     end
 
     switch lower(cmd)
@@ -41,7 +49,26 @@ function varargout = pplog(cmd, varargin)
             fprintf('[%s] %s\n', char(datetime('now','Format','HH:mm:ss')), ...
                 sprintf(varargin{:}));
 
+        case 'pool'
+            if S.quiet && ~S.capturing
+                try
+                    % drawnow flushes pending messages (e.g. idle timeout)
+                    evalc('drawnow; gcp;');
+                catch % no pool available: parfor deals with it
+                end
+            end
+
+        case 'worker'
+            if onWorker()
+                S.quiet = logical(varargin{1});
+                S.capturing = false;
+                S.sink = varargin{2};
+                S.seenwarn = {}; % the client removes duplicates
+            end
+
         case 'start'
+            S = breakline(S); % bar left open by an error
+            S.id = S.id + 1;
             S.n = varargin{1}; S.i = 0; S.t0 = tic;
             S.label = ''; if numel(varargin) > 1; S.label = varargin{2}; end
             if S.quiet; S = drawbar(S); end
@@ -58,8 +85,17 @@ function varargout = pplog(cmd, varargin)
 
         case 'queue'
             q = parallel.pool.DataQueue;
-            afterEach(q, @(~) pplog('tick'));
+            id = S.id;
+            afterEach(q, @(m) pplog('recv', id, m));
             varargout{1} = q;
+
+        case 'recv' % message from a worker (internal, see 'queue')
+            m = varargin{2};
+            if ischar(m)
+                S = redraw(showWarning(S, m));
+            elseif varargin{1} == S.id % else: late tick of a previous bar
+                pplog('tick');
+            end
 
         case 'run'
             fn = varargin{1};
@@ -117,16 +153,43 @@ function S = breakline(S)
 end
 
 function S = reportWarnings(S, txt)
-    % "Warning: ..." lines, each distinct message once per stage
-    msgs = regexp(txt, '(?m)^Warning: (.*)$', 'tokens', 'dotexceptnewline');
+    % captured warnings, each distinct message once per stage. The MATLAB
+    % desktop wraps them in invisible markers: [<bs>Warning: ...]<bs>
+    % (possibly over several lines); elsewhere they are plain lines.
+    bs = char(8);
+    msgs = regexp(txt, ['\[' bs 'Warning: (.*?)\]' bs], 'tokens');
+    txt = regexprep(txt, ['\[' bs '.*?\]' bs], '');
+    msgs = [msgs, regexp(txt, '^Warning: (.*)$', 'tokens', ...
+        'lineanchors', 'dotexceptnewline')];
     for k = 1:numel(msgs)
-        m = strtrim(msgs{k}{1});
-        if any(strcmp(S.seenwarn, m)); continue; end
-        S.seenwarn{end+1} = m;
-        S = breakline(S);
-        fprintf(2, '  Warning: %s\n', m);
+        S = showWarning(S, msgs{k}{1});
     end
-    if S.barlen == 0 && S.n > 0 && S.i < S.n; S = drawbar(S); end
+    S = redraw(S);
+end
+
+function S = showWarning(S, m)
+    m = strtrim(regexprep(m, '\s+', ' '));
+    if any(strcmp(S.seenwarn, m)); return; end
+    S.seenwarn{end+1} = m;
+    if ~isempty(S.sink) % on a parfor worker: let the client print it
+        send(S.sink, m);
+        return
+    end
+    S = breakline(S);
+    fprintf(2, '  Warning: %s\n', m);
+end
+
+function S = redraw(S)
+    % reopen the bar after a message interrupted it
+    if S.quiet && S.barlen == 0 && S.n > 0 && S.i < S.n; S = drawbar(S); end
+end
+
+function tf = onWorker()
+    try
+        tf = ~isempty(getCurrentTask());
+    catch % no Parallel Computing Toolbox
+        tf = false;
+    end
 end
 
 function s = fmtdur(sec)

@@ -9,7 +9,9 @@ fpath = '';
 fext = flip(extractBefore(flip(str),'.'));
 fname = extractBefore(str, strcat('.',fext));
 if isempty(fext)
-    warning('Extension missing from Filename')
+    % routine for names that were already stripped: not worth a warning in
+    % quiet mode
+    if ~pplog('isquiet'); warning('Extension missing from Filename'); end
     fname = str;
 end
 

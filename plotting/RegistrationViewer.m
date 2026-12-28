@@ -221,9 +221,11 @@ classdef RegistrationViewer
             fbf_corr = nan(max(obj.sj.getNFramesPerFile)-1, numFiles);
 
             % loop
+            q = pplog('isquiet');
+            pplog('start', numFiles, 'registration QC');
             for i = 1:numFiles
                 % Load the movie data
-                disp(fileList{i})
+                if ~q; disp(fileList{i}); end
                 movie = robust_io('load',fileList{i}, 'movie').movie;
 
                 buffer = 20; % registration algs can produce fast-variable 
@@ -232,7 +234,9 @@ classdef RegistrationViewer
                 % the frame-by-frame correlation.
                 c = avg_frame_correlation(movie.stack(buffer+1:end-buffer,buffer+1:end-buffer,:));
                 fbf_corr(1:numel(c),i) = c;
+                pplog('tick');
             end
+            pplog('done');
 
             % get image size
             h = movie.h;
@@ -274,7 +278,7 @@ classdef RegistrationViewer
             subplot(nrow,ncol,1) 
             if ~isempty(leastbadidx)
                 src_trial = failscols(leastbadidx);
-                snip = Snippet(fileList{src_trial},failsrows(leastbadidx)-[1,0]);
+                snip = pplog('run', @() Snippet(fileList{src_trial},failsrows(leastbadidx)-[1,0]));
                 im = zeros(h,w,3);
                 im(:,:,[1,3]) = snip.stack./max(snip.stack,[],'all','omitmissing');
                 maxval = quantile(im(:),.97);
@@ -286,7 +290,7 @@ classdef RegistrationViewer
             subplot(nrow,ncol,3) 
             if ~isempty(medianidx)
                 src_trial = failscols(medianidx);
-                snip = Snippet(fileList{src_trial},failsrows(medianidx)-[1,0]);
+                snip = pplog('run', @() Snippet(fileList{src_trial},failsrows(medianidx)-[1,0]));
                 im = zeros(h,w,3);
                 im(:,:,[1,3]) = snip.stack./max(snip.stack,[],'all','omitmissing');
                 maxval = quantile(im(:),.97);
@@ -298,7 +302,7 @@ classdef RegistrationViewer
             subplot(nrow,ncol,5) 
             if ~isempty(worstidx)
                 src_trial = failscols(worstidx);
-                snip = Snippet(fileList{src_trial},failsrows(worstidx)-[1,0]);
+                snip = pplog('run', @() Snippet(fileList{src_trial},failsrows(worstidx)-[1,0]));
                 im = zeros(h,w,3);
                 im(:,:,[1,3]) = snip.stack./max(snip.stack,[],'all','omitmissing');
                 maxval = quantile(im(:),.97);

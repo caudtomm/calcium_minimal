@@ -66,7 +66,7 @@ classdef Subject
             end
             relative_pathin = fullfiletol(loc.subject_ID, loc.orig_trials);
 
-            fprintf(strcat('\nSource folder: ', strrep(relative_pathin, '\','\\'),'.\n\n'))
+            if ~pplog('isquiet'); fprintf('\nSource folder: %s.\n\n', relative_pathin); end
 
             files = dir(fullfiletol(loc.general_datapath, relative_pathin, ...
                 strcat('*.',loc.datafile_ext)));
@@ -163,7 +163,7 @@ classdef Subject
                 meta.Frame_range(1), meta.Frame_range(2));
 
             interval = meta.Frame_range(1):meta.Frame_range(2);
-            snip = Snippet(src, interval);
+            snip = pplog('run', @() Snippet(src, interval));
             snip.description = meta.Name;
             snip.metadata = meta; % read back by loadReferenceImg
             snip.save(refdir, 'mat', stem, true);
@@ -245,7 +245,7 @@ classdef Subject
                         mat2str(find(nostim)'))
                 end
             elseif total > needed
-                fprintf('%d recorded frames after the end of the last trial (frame %d) are not part of any trial.\n', ...
+                fprintf('  %d recorded frames after the end of the last trial (frame %d) are not part of any trial.\n', ...
                     total - needed, needed);
             end
         end
@@ -255,7 +255,7 @@ classdef Subject
             FileIn = fullfiletol(obj.filelist(1).folder,obj.filelist(1).name);
             [A,result,framerate,zstep,zoom,motorpositions,scalingfactors] = ...
                 read_metadata_function(FileIn);
-            movie = double(loadTiffStack(FileIn));
+            movie = double(pplog('run', @() loadTiffStack(FileIn)));
             [height,width,numberframes] = size(movie);
             
             % package metadata into structure
@@ -343,20 +343,21 @@ classdef Subject
                 locations.subject_ID, obj.min_trialnum, obj.trialnum);
             [obj.framerate, obj.scanimage_metadata] = obj.setScanimageMetadata();
             [obj.stim_series, obj.ch2stimtype_map] = obj.setStimSeries(stimfile, mapfile);
+            nl = newline; if pplog('isquiet'); nl = ''; end % spacing of the summary line
             switch obj.acquisition_mode
                 case 'continuous'
                     % files are chunks, not trials: number them by position
                     obj.trialnum = (1:numel(obj.filelist))';
                     if isempty(stimfile)
-                        fprintf(['\nContinuous acquisition (%d movie chunks) WITHOUT stimulation: ' ...
-                            'no %s_odor.csv found.\n\n'], numel(obj.filelist), locations.subject_ID);
+                        fprintf(['%sContinuous acquisition (%d movie chunks) WITHOUT stimulation: ' ...
+                            'no %s_odor.csv found.\n%s'], nl, numel(obj.filelist), locations.subject_ID, nl);
                     else
-                        fprintf('\nContinuous acquisition: %d movie chunks, %d virtual trials (%s).\n\n', ...
-                            numel(obj.filelist), height(obj.stim_series), stimfile);
+                        fprintf('%sContinuous acquisition: %d movie chunks, %d virtual trials (%s).\n%s', ...
+                            nl, numel(obj.filelist), height(obj.stim_series), stimfile, nl);
                     end
                 case 'trials'
-                    fprintf('\nOne movie file per trial: %d trials (%s).\n\n', ...
-                        numel(obj.filelist), stimfile);
+                    fprintf('%sOne movie file per trial: %d trials (%s).\n%s', ...
+                        nl, numel(obj.filelist), stimfile, nl);
             end
 
             try
@@ -401,7 +402,7 @@ classdef Subject
         % Method to load and set the calcium imaging reference image (1 for
         % each plane, concatenated in Z)
         function [img,img_meta] = loadReferenceImg(obj,subdirectory)
-            disp(['Loading reference image from: ', subdirectory]);
+            if ~pplog('isquiet'); disp(['Loading reference image from: ', subdirectory]); end
 
             [img,img_meta] = deal([]);
             loc = obj.locations;
@@ -431,7 +432,7 @@ classdef Subject
                         warning('more than one reference image available. selected: %s', ...
                             files(1).name)
                 end
-                img = double(loadTiffStack(char(fullfiletol(PathIn,files(1).name))));
+                img = double(pplog('run', @() loadTiffStack(char(fullfiletol(PathIn,files(1).name)))));
                 
                 % load metadata
                 fname = 'metadata.json';
@@ -524,19 +525,19 @@ classdef Subject
             files = obj.filelist;
 
             q = pplog('isquiet'); dq = [];
-            if q; pplog('start', numel(files), 'tif -> mat'); dq = pplog('queue'); end
+            if q; pplog('pool'); pplog('start', numel(files), 'tif -> mat'); dq = pplog('queue'); end
             nskipped = 0;
             parfor i_f = 1:numel(files)
-                if q; send(dq, 1); end
                 thisfilename = fullfiletol(sourcedir,files(i_f).name);
                 thismatfilename = fullfiletol(sourcedir,[extractBefore(files(i_f).name,'.'),'.mat']);
                 if exist(thismatfilename,'file')
                     nskipped = nskipped + 1;
                     if ~q; warning('Output file already found: skipped'); end
+                    if q; send(dq, 1); end
                     continue
                 end
 
-                pplog('quiet', q); % worker-side setting
+                pplog('worker', q, dq);
                 thismovie = pplog('run', @() Movie(thisfilename));
 
                 % make sure the framerate is specified
@@ -552,7 +553,8 @@ classdef Subject
                     thismovie.badperiods = obj.badperiods(idx,:);
                 end
                 
-                thismovie.save(sourcedir,'mat')
+                thismovie.save(sourcedir,'mat');
+                if q; send(dq, 1); end
             end
             if q
                 pplog('done');
@@ -585,7 +587,7 @@ classdef Subject
             end
 
             q = pplog('isquiet'); dq = [];
-            if q; pplog('start', numel(filenames), 'local corr maps'); dq = pplog('queue'); end
+            if q; pplog('pool'); pplog('start', numel(filenames), 'local corr maps'); dq = pplog('queue'); end
             parfor i_file = 1:numel(filenames)
                 if ~q; disp(filenames{i_file}); end
                 % assumes that filenames refer to physiological Movie's
@@ -648,7 +650,7 @@ classdef Subject
 
             % open each file and extract anatomy image
             q = pplog('isquiet'); dq = [];
-            if q; pplog('start', ntrials, 'trial averages'); dq = pplog('queue'); end
+            if q; pplog('pool'); pplog('start', ntrials, 'trial averages'); dq = pplog('queue'); end
             parfor i_file = 1:ntrials
                 if ~q; disp(filenames{i_file}); end
 
@@ -715,8 +717,7 @@ classdef Subject
             
             meta = readJson(filenamejson);
             
-            fname = getFileNameSpecs(obj.filelist(meta.Trial_relativenum).name).fname;
-            fname = find_daughter_file(fname,'mat');
+            fname = find_daughter_file(obj.filelist(meta.Trial_relativenum).name,'mat');
             interval = meta.Frame_range(1):meta.Frame_range(2);
             snip = Snippet(fname,interval);
             

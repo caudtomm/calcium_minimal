@@ -246,6 +246,7 @@ errs = cell(ntodo, 1);
 nworkers = 0;     % 0 = serial execution of the parfor loop
 if opts.use_parallel && ntodo > 1
     try
+        pplog('pool'); % quiet mode: start it without console output
         pool = gcp();
         if ~isempty(pool)
             nworkers = pool.NumWorkers;
@@ -255,9 +256,15 @@ if opts.use_parallel && ntodo > 1
     end
 end
 
-parfor (i = 1:ntodo, nworkers)
-    errs{i} = qcOneFile(tmov{i}, tstem{i}, sm, qcargs, rig, refimg, tbp{i});
+q = pplog('isquiet') && ntodo > 0; dq = [];
+if q
+    pplog('start', ntodo, 'frameQC');
+    if nworkers > 0; dq = pplog('queue'); end
 end
+parfor (i = 1:ntodo, nworkers)
+    errs{i} = qcOneFileLogged(q, dq, tmov{i}, tstem{i}, sm, qcargs, rig, refimg, tbp{i});
+end
+if q; pplog('done'); end
 
 failed = false(nmov, 1);
 for j = 1:ntodo
@@ -289,6 +296,18 @@ end
 
 
 %% ===================================================== local functions
+function err = qcOneFileLogged(q, dq, varargin)
+% qcOneFile; in quiet mode its console output is captured and the progress
+% bar advanced (dq: queue to the client, [] if the loop runs serially)
+pplog('worker', q, dq); % also resets a worker left in quiet mode
+err = pplog('run', @() qcOneFile(varargin{:}));
+if ~isempty(dq)
+    send(dq, 1);
+elseif q
+    pplog('tick');
+end
+end
+
 function err = qcOneFile(movfile, stem, smoothing, qcargs, rigid, refimg, priorbp)
 % (rigidly register and) run frameQC on one movie file; returns '' on
 % success, else the error text. priorbp: pre-existing bad periods of a .tif

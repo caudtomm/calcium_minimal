@@ -14,6 +14,10 @@ subjectID = cfg.subjectID;
 
 cd(fullfile(drive,datafolder,subjectID))
 
+% quiet: only stage headers, progress bars, results and (deduplicated) warnings
+quiet = true;
+pplog('quiet', quiet);
+
 %% bad period inference (manual input required)
 
 % raw reference from references/rawtrials/metadata.json, saved as a Snippet
@@ -27,14 +31,14 @@ loc = loc.setDrive(drive);
 [isbadframe, selection] = runBadPeriodInference('orig_trials','reference_img',ref_img);
 
 %% input checks (manual check required)
-checkPreprocessingInputs(subjectID,drive,datafolder,'quick',true)
+checkPreprocessingInputs(subjectID,drive,datafolder,'quick',true);
 
 %% startup preprocessing
 p = Preprocessing;
 
 %optional
 p.autosave = true;
-p.verbose = false; % only stage headers, progress bars and (deduplicated) warnings
+p.verbose = ~quiet;
 
 %% create fish (autosaving never applies to subject creation)
 

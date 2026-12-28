@@ -20,13 +20,18 @@ classdef PCAICA < MovieProcessing
             [fileList, numFiles] = subject.getFileListInSubfolder(folder);
             megabadperiods = [];
             offset = 0; % frames (after downsampling) of the files so far
+            q = pplog('isquiet');
+            pplog('start', numFiles, 'load and downsample');
             for i = 1:numFiles
-                disp(['Iter: #',num2str(i)])
-                disp(['Loading ... ',fileList{i}])
+                if ~q
+                    disp(['Iter: #',num2str(i)])
+                    disp(['Loading ... ',fileList{i}])
+                end
                 movie = robust_io('load',fileList{i}).movie; % loads 'movie' of type Movie
 
                 % downsample in time
-                movie = BasicMovieProcessor('downsamplet',movie).run('factor',downsamplefactor).data_processed;
+                movie = pplog('run', @() BasicMovieProcessor('downsamplet',movie). ...
+                    run('factor',downsamplefactor).data_processed);
 
                 if i==1
                     % estimate (files can differ in length, e.g. chunks of
@@ -43,13 +48,15 @@ classdef PCAICA < MovieProcessing
                 megabadperiods = [megabadperiods; thisbadperiods];
                 offset = offset + movie.nfr;
 
-                disp('//////////////')
+                if ~q; disp('//////////////'); end
+                pplog('tick');
             end
+            pplog('done');
             megastack(:,:,offset+1:end) = [];
             movie_result = movie;
             movie_result.badperiods = megabadperiods;
             movie_result.stack = megastack;
-            disp('done.')
+            if ~q; disp('done.'); end
         end
 
         function lin_crop = addnanpxsbackin(lin_crop, idx_nanpx)

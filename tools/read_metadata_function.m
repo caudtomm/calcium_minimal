@@ -71,7 +71,9 @@ for jj = 1:17
     if isempty(result{jj}) && stringlength>0
         stringlength = stringlength - 1;
     else
-        if stringlength<=0; warning(strcat('Snippet #',num2str(jj),' : not found')); end
+        % quiet mode: 'state.*' fields belong to old ScanImage versions and
+        % are always missing in current files; report only missing 'SI.*' ones
+        if stringlength<=0 && (~pplog('isquiet') || startsWith(snippet{jj},'SI.')); warning(strcat('Snippet #',num2str(jj),' : not found')); end
         check = 1;
     end
     end

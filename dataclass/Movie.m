@@ -476,7 +476,7 @@ classdef Movie
                     end
         
                     if b
-                        delete(FileOut)
+                        if exist(FileOut,'file'); delete(FileOut); end
                         if isa(obj.stack,'StackH5')
                             % stream-write HDF5-backed stack to TIFF without loading all frames
                             t = Tiff(FileOut,'w8');

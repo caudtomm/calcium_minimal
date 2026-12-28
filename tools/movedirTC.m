@@ -1,4 +1,7 @@
-function movedirTC(sourceFolder,destinationFolder)
+function movedirTC(sourceFolder,destinationFolder,inplace)
+% inplace: true if the destination is replaced by design (its own processed
+% version): the overwrite is then not reported in quiet mode
+    if nargin < 3; inplace = false; end
 
     if ispc
         mv = 'move';
@@ -9,7 +12,7 @@ function movedirTC(sourceFolder,destinationFolder)
     end
 
     if exist(destinationFolder,'dir')
-        warning(['Overwriting ',destinationFolder])
+        if ~(inplace && pplog('isquiet')); warning(['Overwriting ',destinationFolder]); end
         destinationFolder_tmp = strcat(destinationFolder,'_tmp');
         runmove(mv, sourceFolder, destinationFolder_tmp);
         rmdir(destinationFolder,"s")

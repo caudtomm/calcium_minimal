@@ -206,7 +206,7 @@ movie_without_bp.stack = movie;
 
 % logging
 fprintf('Removed following periods:\n');
-fprintf('%g\t%g\t%g\n', adapted_badperiods.');
+fprintf('%g\t%g\t%g\n', badperiods.');
 fprintf('\n');
 disp(['New frame count: ',num2str(data_raw.nfr), ' --> ', ...
     num2str(size(movie_without_bp.stack,3)),' fr']);

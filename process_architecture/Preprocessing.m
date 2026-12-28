@@ -50,8 +50,8 @@ classdef Preprocessing
             % and save it to references.histeq (overwriting).
             loc = obj.sj.locations;
             cd(fullfiletol(loc.subject_datapath, loc.histeqtrials))
-            ref = obj.sj.retrieveSnippetfromCoords(fullfiletol(loc.subject_datapath, ...
-                loc.references.raw,'metadata.json'));
+            ref = pplog('run', @() obj.sj.retrieveSnippetfromCoords(fullfiletol( ...
+                loc.subject_datapath, loc.references.raw,'metadata.json')));
             ref.metadata.Name = name;
             foutname = getFileNameSpecs(obj.sj.filelist(ref.metadata.Trial_relativenum).name).fname; % w/o extension
             foutpath = fullfiletol(loc.subject_datapath, loc.references.histeq);
@@ -93,7 +93,7 @@ classdef Preprocessing
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             
             obj.sj.anatomy_imgs = obj.sj.retrieve_trial_anatomies(loc);
-            obj.sj.reference_img = obj.sj.retrieve_ref_img(loc);
+            obj.sj.reference_img = pplog('run', @() obj.sj.retrieve_ref_img(loc));
             obj.sj.localcorr_imgs = obj.sj.retrieve_localcorr_maps(loc);
 
             % store as Subject traces source location
@@ -118,6 +118,8 @@ classdef Preprocessing
                 datafolder char = 'scratch\gfriedri\caudtomm\testground'
                 odordelay double = 0 % odor delay to nostril [sec]
             end
+
+            obj.stage('Create subject %s', subjectID);
 
             locations = Locations;
             locations = locations.setSubjectID(subjectID);
@@ -235,7 +237,7 @@ classdef Preprocessing
             b.Processor = b.Processor.setReference(imgref);
 
             % precompute shifts and apply to everything
-            comp = CorrectBidiScanning(Movie(imgref)).run(true);
+            comp = pplog('run', @() CorrectBidiScanning(Movie(imgref)).run(true));
             b.results = repmat({comp}, size(b.DataList));
             
             % run
@@ -246,7 +248,7 @@ classdef Preprocessing
             % move to layer 1 dir
             sourceFolder = fullfiletol(datapath, b.OutFolder);
             destinationFolder = obj.sj.locations.histeqtrials;
-            movedirTC(sourceFolder,destinationFolder)
+            movedirTC(sourceFolder,destinationFolder,true) % in place
 
             % rebuild the CLAHE reference from the corrected trials, so that
             % registration aligns to a bidi-corrected reference
@@ -275,7 +277,7 @@ classdef Preprocessing
             % move to layer 1 dir
             sourceFolder = fullfiletol(datapath, b.OutFolder);
             destinationFolder = obj.sj.locations.rawtrials;
-            movedirTC(sourceFolder,destinationFolder)
+            movedirTC(sourceFolder,destinationFolder,true) % in place
 
             % refresh the raw reference from the corrected trials (same
             % trial/frame range as references.raw/metadata.json), so that
@@ -283,7 +285,7 @@ classdef Preprocessing
             % references.raw on disk is the user-provided input and is not
             % overwritten: Subject.reference_img is updated (and saved below)
             cd(fullfiletol(obj.sj.locations.subject_datapath))
-            obj.sj.reference_img = obj.sj.retrieve_ref_img(destinationFolder);
+            obj.sj.reference_img = pplog('run', @() obj.sj.retrieve_ref_img(destinationFolder));
 
             % save anatomy and visualization results to disk
             obj = obj.tail_sequence(destinationFolder);
@@ -590,7 +592,8 @@ classdef Preprocessing
             else
                 movie = PCAICA.getFull2PMovieSubsampled(obj.sj,datapath);
                 decomposition = PCAICA(movie); 
-                [decomposition, ~,~, pcaica_w, ~,~] = decomposition.run();
+                pplog('stage','  PCA/ICA decomposition');
+                [decomposition, ~,~, pcaica_w, ~,~] = pplog('run', @() decomposition.run());
 
                 % save figures (in a really stupid way, sorry)
                 mkdir('figures')
@@ -598,7 +601,7 @@ classdef Preprocessing
                 for i = 1:numel(figs)
                     fig = figs(i);
                     fname = sprintf('fig_%d.fig', i); % or use i instead of fig.Number
-                    try; saveas(fig, fullfiletol('figures',fname), 'fig'); catch; end
+                    pplog('run', @() trySaveFig(fig, fullfiletol('figures',fname)));
                 end
                 close all
             end
@@ -612,7 +615,7 @@ classdef Preprocessing
                 [~,idx] = sort(pcaica_w.spectral_bias.bias_scores,'descend');
                 idx = idx(1); % isolate only the top low-freq-biased IC
             end
-            disp(['Removing following ICs: ',mat2str(idx)]) % print IC #
+            fprintf('  Removing following ICs: %s\n', mat2str(idx)); % print IC #
 
             % resize weight maps to original size
             resize_factor = decomposition.operation.resize_factor;
@@ -621,9 +624,9 @@ classdef Preprocessing
                 wmapsIC,'UniformOutput',false);
 
             % re-linearize wmaps and eliminate pre-identified NaNs
-            [wmapsIC, idx_nanfr, idx_nanpx] = cellfun(@(x) ...
+            [wmapsIC, idx_nanfr, idx_nanpx] = pplog('run', @() cellfun(@(x) ...
                 PCAICA.linearizeFrames(x, true,[],[],decomposition.init.method), ...
-                wmapsIC, 'UniformOutput',false);
+                wmapsIC, 'UniformOutput',false));
             idx_nanfr = idx_nanfr{1};
             idx_nanpx = idx_nanpx{1};
 
@@ -784,4 +787,9 @@ classdef Preprocessing
         end
 
     end
+end
+
+function trySaveFig(fig, fname)
+% best effort: a figure that cannot be saved is skipped
+    try; saveas(fig, fname, 'fig'); catch; end
 end

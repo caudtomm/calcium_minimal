@@ -4,7 +4,7 @@ function outstruct = readJson(FileIn)
     jsonStr = fileread(FileIn);
     try
         outstruct = jsondecode(jsonStr);
-        showcontent(outstruct)
+        if ~pplog('isquiet'); showcontent(outstruct); end
     catch
         warning('couldn''t read: %s', fname)
     end
