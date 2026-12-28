@@ -639,10 +639,11 @@ classdef Preprocessing
             pxmu = pcaica_w.pxmufullsize';
             pxmu(idx_nanpx) = [];
 
-            % keep only idx
-            to_elim = true(width(wmapsIC),1); to_elim(idx) = false;
-            Wnew = wmapsIC; Wnew(:,to_elim) = zeros(height(wmapsIC),sum(to_elim));
-            W = wmapsIC * pinv(Wnew);
+            % keep only idx. The projector L*pinv(L) is [px x px], too large
+            % to build for full frames: it is stored as its two factors
+            keep = false(width(wmapsIC),1); keep(idx) = true;
+            L = wmapsIC(:,keep);
+            W = {L, pinv(L)};
 
             % -------
 

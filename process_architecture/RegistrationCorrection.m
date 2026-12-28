@@ -103,7 +103,11 @@ classdef RegistrationCorrection < MovieProcessing
             transform = robust_io('load',transforminit).process.operation;
 
             % list failed periods
-            bps = convertPeriods(movie.badperiods(:,2:3),1,movie.nfr);
+            if isempty(movie.badperiods) % [] cannot be column-indexed
+                bps = false(movie.nfr,1);
+            else
+                bps = convertPeriods(movie.badperiods(:,2:3),1,movie.nfr);
+            end
             thisfails = convertPeriods(fail_idx(~bps)); % [start, end] without the bad periods
             numfails = height(thisfails);
             

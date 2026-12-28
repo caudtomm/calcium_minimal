@@ -98,7 +98,11 @@ classdef RegistrationViewer
                 transform = robust_io('load',filein).process.operation;
 
                 % list failed periods
-                bps = convertPeriods(movie.badperiods(:,2:3),1);
+                if isempty(movie.badperiods)
+                    bps = false(movie.nfr,1);
+                else % full length, to index fail_idx
+                    bps = convertPeriods(movie.badperiods(:,2:3),1,movie.nfr);
+                end
                 thisfails = convertPeriods(fail_idx(~bps,i)); % [start, end] without the bad periods
                 numfails = height(thisfails);
                 
@@ -271,9 +275,9 @@ classdef RegistrationViewer
             nrow = 3;
             [failsrows,failscols] = find(putative_fails);
             failscores = zsc_corr(putative_fails(2:end,:));
-            [~, leastbadidx] = min(failscores,[],'omitmissing');
+            [~, leastbadidx] = max(failscores,[],'omitmissing');
             [~, medianidx] = min(abs(failscores-median(failscores)),[],'omitmissing');
-            [~, worstidx] = max(failscores,[],'omitmissing');
+            [~, worstidx] = min(failscores,[],'omitmissing');
 
             subplot(nrow,ncol,1) 
             if ~isempty(leastbadidx)

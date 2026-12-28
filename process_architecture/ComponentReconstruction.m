@@ -41,11 +41,18 @@ classdef ComponentReconstruction < MovieProcessing
             
             % reconstruct selected IC
             disp('Reconstructing component ...')
+            % W: a matrix, or a cell of factors {A,B} meaning A*B
+            Z = (inputdata-pxmu)./pxstd;
+            if iscell(W)
+                Z = W{1} * (W{2} * Z);
+            else
+                Z = W * Z;
+            end
             switch mode
                 case 'nooffset'
-                    reconstructed = (W * ((inputdata-pxmu)./pxstd)) .* pxstd;
+                    reconstructed = Z .* pxstd;
                 case 'withoffset'
-                    reconstructed = (W * ((inputdata-pxmu)./pxstd)) .* pxstd + pxmu;
+                    reconstructed = Z .* pxstd + pxmu;
                 otherwise
                     error('specified reconstruction mode unknown.')
             end

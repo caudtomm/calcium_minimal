@@ -114,14 +114,11 @@ methods (Static)
 
         % Apply correction to lines
         [N,num_lines] = size(s);
-        s_corrected = zeros(N, num_lines);
         t = (1:N)';
         g_inv = t - fwd_transform; % Inverse mapping
-        
-        for p = 1:num_lines
-            thisline = s(:, p);
-            s_corrected(:, p) = interp1(t, thisline, g_inv, 'linear', 'extrap');
-        end
+        % interp1 treats each column (line) independently
+        s_corrected = interp1(t, s, g_inv, 'linear', 'extrap');
+        s_corrected = reshape(s_corrected, N, num_lines);
 
         % reconstruct image
         img_out(idxeven,:) = s_corrected';
@@ -246,6 +243,7 @@ function hf = plotOperation(obj,s)
     subplot(233); imagesc(op.images(:,:,3)); ax3 = gca; % consensus correction
     title('consensus correction'); axis square
     linkaxes([ax1, ax2, ax3],'xy')
-    subplot(234); imagesc(op.phase_shifts_all'); clim([min(g) max(g)])
+    subplot(234); imagesc(op.phase_shifts_all');
+    if max(g) > min(g); clim([min(g) max(g)]); end % clim needs a non-empty range
     subplot(224); plot(g); axis tight
 end
