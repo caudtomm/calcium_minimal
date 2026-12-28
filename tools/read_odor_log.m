@@ -1,6 +1,7 @@
 function [stim, info] = read_odor_log(filename, fs, opts)
-%READ_ODOR_LOG  Read the odor-system log of a continuous acquisition and
-%   return its virtual trials and stimulation windows in absolute frames.
+%READ_ODOR_LOG  Read the odor-system log and return its trials and
+%   stimulation windows, by default in absolute frames of one continuous
+%   acquisition.
 %
 %   [stim, info] = read_odor_log(filename, fs)
 %   [stim, info] = read_odor_log(filename, fs, 'ini', inifile, 'quiet', true)
@@ -21,12 +22,18 @@ function [stim, info] = read_odor_log(filename, fs, opts)
 %   each trial (no later count in that trial): its length is inferred as
 %   round(Phase duration * fs).
 %
+%   With 'continuous' false (one independently triggered movie file per
+%   trial) nothing is accumulated or inferred: frames are relative to the
+%   start of each trial's own file, and unlogged phase ends are NaN.
+%
 % INPUTS
 %   filename : path of the odor log (csv)
 %   fs       : imaging framerate [Hz]
 %   opts.ini : path of the odor-system ini file. Default: the file named
 %              in the log's 'ini file' column, looked up next to the log.
 %              Only used for consistency checks (and the default valve).
+%   opts.continuous : trials follow each other in one acquisition (default
+%              true), see above
 %   opts.quiet : do not issue warnings (they are still returned in
 %              info.issues)
 %
@@ -56,6 +63,7 @@ arguments
     filename char
     fs (1,1) double {mustBePositive}
     opts.ini char = ''
+    opts.continuous (1,1) logical = true
     opts.quiet logical = false
 end
 
@@ -139,9 +147,12 @@ S = 0; % 0-based absolute frame of the trial's frame-counter zero
 start_time = cell(ntrials,1);
 for k = 1:ntrials
     r = find(trial == k);
+    if ~opts.continuous; S = 0; end % each trial starts its own file
     phase_start0(r) = S + fc(r);
     phase_len(r(1:end-1)) = diff(fc(r));
-    phase_len(r(end)) = round(dur(r(end)) * fs); % not logged: inferred
+    if opts.continuous
+        phase_len(r(end)) = round(dur(r(end)) * fs); % not logged: inferred
+    end
     trial_start(k) = S + 1;
     S = S + fc(r(end)) + phase_len(r(end));
     trial_end(k) = S;

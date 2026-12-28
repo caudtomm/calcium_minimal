@@ -21,7 +21,8 @@ classdef Subject
         stim_series
         ch2stimtype_map
 
-        % 'trials'     : one movie file per trial (legacy LabVIEW odor system)
+        % 'trials'     : one movie file per independently triggered trial;
+        %                stim_series frames are relative to each file
         % 'continuous' : movie files are consecutive chunks of one
         %                continuous acquisition; virtual trials are rows of
         %                stim_series, in absolute frames of the chunk
@@ -177,16 +178,19 @@ classdef Subject
         end
 
         % Method to read series of stimuli: the LabVIEW odor system output
-        % (mode 'trials') or the new odor system log (mode 'continuous')
+        % or the new odor system log (<subjectID>_odor.csv)
         function [stim_series, ch2stimtype_map] = setStimSeries(obj, stimfile, mapfile)
+            iscont = strcmp(obj.acquisition_mode,'continuous');
+            isodorlog = endsWith(stimfile,'_odor.csv');
             switch obj.acquisition_mode
-                case 'trials'
-                    [stim_series, ch2stimtype, ch2stimtype_map] = read_stim_series(stimfile);
-                    stim_series = horzcat(array2table(stim_series, ...
-                        'VariableNames',{'trialnum' 'odor_channel' 'frame_onset','frame_offset'}), ...
-                        cell2table(ch2stimtype,'VariableNames',{'stimulus'}));
-
-                case 'continuous'
+                case {'trials','continuous'}
+                    if ~iscont && ~isodorlog % legacy LabVIEW file
+                        [stim_series, ch2stimtype, ch2stimtype_map] = read_stim_series(stimfile);
+                        stim_series = horzcat(array2table(stim_series, ...
+                            'VariableNames',{'trialnum' 'odor_channel' 'frame_onset','frame_offset'}), ...
+                            cell2table(ch2stimtype,'VariableNames',{'stimulus'}));
+                        return
+                    end
                     if isempty(stimfile) % acquisition without stimulation
                         stim_series = table('Size',[0 8], ...
                             'VariableTypes',{'double','double','double','double','double','double','cell','cell'}, ...
@@ -195,7 +199,16 @@ classdef Subject
                         ch2stimtype_map = {};
                         return
                     end
-                    stim_series = read_odor_log(stimfile, obj.framerate);
+                    stim_series = read_odor_log(stimfile, obj.framerate, 'continuous', iscont);
+                    if ~iscont
+                        % rows are matched to files by position; trial
+                        % bounds are those of the files themselves
+                        if height(stim_series) < numel(obj.filelist)
+                            error('%s lists %d trials, but there are %d trial files.', ...
+                                stimfile, height(stim_series), numel(obj.filelist))
+                        end
+                        stim_series = removevars(stim_series, {'trial_start','trial_end'});
+                    end
                     ch2stimtype_map = read_stimtype_map(mapfile);
                     stimulus = repmat({''}, height(stim_series), 1);
                     hasodor = ~isnan(stim_series.odor_channel);
@@ -327,7 +340,7 @@ classdef Subject
             [obj.filelist, obj.trialnum, obj.min_trialnum] = obj.setFileList();
             [obj.acquisition_mode, stimfile, mapfile] = detectAcquisitionMode( ...
                 fullfiletol(locations.subject_datapath, locations.orig_trials), ...
-                locations.subject_ID, obj.min_trialnum);
+                locations.subject_ID, obj.min_trialnum, obj.trialnum);
             [obj.framerate, obj.scanimage_metadata] = obj.setScanimageMetadata();
             [obj.stim_series, obj.ch2stimtype_map] = obj.setStimSeries(stimfile, mapfile);
             switch obj.acquisition_mode

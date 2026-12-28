@@ -40,10 +40,14 @@ p.verbose = false; % only stage headers, progress bars and (deduplicated) warnin
 
 % The acquisition type is detected from the files in <subjectID>/orig_trials
 % (run checkPreprocessingInputs(subjectID,drive,datafolder) first):
-%  - <subjectID>_odor.csv present (new odor system): the tifs are chunks of
-%    ONE continuous acquisition; virtual trials and stimulation windows
-%    come from the log (p.sj.stim_series, absolute frames of the chunk
+%  - <subjectID>_odor.csv present (new odor system), all tifs from the same
+%    ScanImage acquisition number (<...>_<acq#>_<chunk#>): chunks of ONE
+%    continuous acquisition; virtual trials and stimulation windows come
+%    from the log (p.sj.stim_series, absolute frames of the chunk
 %    concatenation). Valve names: <subjectID>_odor_stimtypes.csv.
+%  - <subjectID>_odor.csv present, every tif with its own acquisition
+%    number (ScanImage loop triggered at each trial): one tif per trial,
+%    frames relative to each file, nothing inferred between trials.
 %  - legacy LabVIEW file <subjectID>_<first trial#>: one tif per trial.
 %  - neither: one continuous acquisition without stimulation.
 % Bad periods (<subjectID>_badperiods.csv) are always per movie file

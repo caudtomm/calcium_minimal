@@ -39,10 +39,13 @@ function [ok, report] = checkPreprocessingInputs(subjectID, drive, datafolder, o
 %       <S>_odor_stimtypes.csv        valve -> stimulus name map
 %       <ini named in the log>        odor-system protocol (opt., cross-check)
 %       <S>_badperiods.csv            [chunk_idx, start_fr, end_fr] (opt.)
-%     or one file per trial (LEGACY LabVIEW odor system)
+%     or one file per trial (independently triggered; LEGACY LabVIEW system)
 %       <S>_<trial#>_<chunk#>.tif     one file per trial, ScanImage TIFF
 %       <S>_<N0>                      stimulus series (LabVIEW, no ext.)
 %       <S>_<N0>_stimtypes.csv        channel -> stimulus name map
+%                                     (or, if the new odor system triggered
+%                                     the ScanImage loop, <S>_odor.csv and
+%                                     <S>_odor_stimtypes.csv as above)
 %       <S>_badperiods.csv            [trial_idx, start_fr, end_fr] (opt.)
 %     in both cases
 %       PMToff_metadata.json          PMT-off frames (for traces)
@@ -149,8 +152,9 @@ N = numel(names);
 min_trialnum = min(n);
 
 % how files relate to trials (same rule as the Subject constructor)
-[mode, stimfile, mapfile] = detectAcquisitionMode(origdir, subjectID, min_trialnum);
+[mode, stimfile, mapfile] = detectAcquisitionMode(origdir, subjectID, min_trialnum, n);
 iscont = strcmp(mode, 'continuous');
+isodorlog = endsWith(stimfile, '_odor.csv');
 
 if iscont
     add('OK','movie files', '%d chunks of one continuous acquisition (acquisition #%s, chunks %d..%d).', ...
@@ -252,7 +256,7 @@ if iscont && isempty(stimfile)
             'subjectID is "%s", not "idle": is the odor log (or legacy stimulus file) missing?'], ...
             sid_stimtype);
     end
-elseif iscont
+elseif isodorlog
     checkOdorLog(stimfile, mapfile);
 elseif ~isfile(mapfile)
     add('ERROR','stimulus types', 'Not found: %s', mapfile);
@@ -429,7 +433,7 @@ finish();
             return
         end
         try
-            [stim, li] = read_odor_log(logfile, fs, 'quiet', true);
+            [stim, li] = read_odor_log(logfile, fs, 'continuous', iscont, 'quiet', true);
         catch ME
             add('ERROR', item, 'read_odor_log fails: %s', ME.message); return
         end
@@ -437,20 +441,38 @@ finish();
         if isempty(li.ini_file)
             add('WARN', item, 'No ini file next to the log: protocol not cross-checked.');
         end
-        add('OK', item, ['%d virtual trials, valves %s, %d frames (%.1f min) at %.3f Hz ' ...
-            '(log implies %.3f Hz).'], height(stim), mat2str(unique(stim.odor_channel(~isnan(stim.odor_channel)))'), ...
-            li.total_frames, li.total_frames/fs/60, fs, li.fs_log);
+        if ~iscont
+            % one file per trial: frames are relative to each file
+            nlog = height(stim);
+            if nlog < N
+                add('ERROR', item, 'Lists %d trials, but %d trial files exist.', nlog, N);
+            elseif nlog > N
+                add('WARN', item, ['Lists %d trials, but only %d trial files exist: rows are ' ...
+                    'matched to files by position (the first %d are used).'], nlog, N, N);
+            else
+                add('OK', item, '%d independently triggered trials, one per file.', nlog);
+            end
+            m = min(nlog, N);
+            cut = find(stim.frame_offset(1:m) > nfr(1:m))'; % false where nfr is unread (NaN)
+            if ~isempty(cut)
+                add('WARN', item, 'The stimulation window exceeds the recorded frames in trial(s) %s.', mat2str(cut));
+            end
+        else
+            add('OK', item, ['%d virtual trials, valves %s, %d frames (%.1f min) at %.3f Hz ' ...
+                '(log implies %.3f Hz).'], height(stim), mat2str(unique(stim.odor_channel(~isnan(stim.odor_channel)))'), ...
+                li.total_frames, li.total_frames/fs/60, fs, li.fs_log);
 
-        % trials vs recorded frames
-        if all(~isnan(nfr))
-            total = sum(nfr);
-            if li.total_frames > total
-                cut = find(stim.trial_end > total)';
-                add('WARN', item, ['The log spans %d frames, but only %d are recorded: trial(s) %s ' ...
-                    'are cut short.'], li.total_frames, total, mat2str(cut));
-            elseif total - li.total_frames > 0
-                add('OK', item, '%d recorded frames after the last trial are not part of any trial.', ...
-                    total - li.total_frames);
+            % trials vs recorded frames
+            if all(~isnan(nfr))
+                total = sum(nfr);
+                if li.total_frames > total
+                    cut = find(stim.trial_end > total)';
+                    add('WARN', item, ['The log spans %d frames, but only %d are recorded: trial(s) %s ' ...
+                        'are cut short.'], li.total_frames, total, mat2str(cut));
+                elseif total - li.total_frames > 0
+                    add('OK', item, '%d recorded frames after the last trial are not part of any trial.', ...
+                        total - li.total_frames);
+                end
             end
         end
 
@@ -486,7 +508,7 @@ finish();
             add('WARN','ScanImage header', 'Framerate not found in the TIFF header (Movie.fs may be empty).');
         else
             fs = str2double(tok{1});
-            if ~iscont && abs(fs - opts.expected_framerate) > 0.05
+            if ~iscont && ~isodorlog && abs(fs - opts.expected_framerate) > 0.05
                 add('WARN','framerate', ['%.3f Hz, but read_stim_series hardcodes stimulus ' ...
                     'on/off at floor(30*7.67) / floor(50*7.67) frames: stimulus timing will be off.'], fs);
             end
