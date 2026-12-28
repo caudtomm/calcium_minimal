@@ -11,6 +11,10 @@ function varargout = robust_io(mode, filepath, varargin)
 %   s.myVar = myVar;
 %   s.other = otherVar;
 %   robust_io('save', filepath, s);
+%
+% Saves are written to a temporary file in the destination folder and
+% renamed once complete: a failed attempt neither blocks the retries with a
+% corrupt file nor damages an existing one.
 
     maxRetries = 5;
     delay = 30;  % seconds
@@ -59,19 +63,43 @@ function varargout = robust_io(mode, filepath, varargin)
                         error('For saving, provide a struct of variables to save.');
                     end
                     lastwarn('');
-                    save(filepath, '-struct', 'varsToSave', varargin{2:end});
+                    opts = varargin(2:end);
+                    isopt = @(o) any(cellfun(@(x) strcmpi(x,o), opts));
+                    if isopt('-append')
+                        target = filepath; % must modify the file in place
+                    else
+                        filepath = char(filepath);
+                        [folder, ~, ext] = fileparts(filepath);
+                        if isempty(ext) && ~isopt('-ascii')
+                            ext = '.mat'; % same default as save()
+                            filepath = [filepath, ext];
+                        end
+                        % new name at each attempt (a failed one may stay locked)
+                        [~, tmpname] = fileparts(tempname);
+                        target = fullfile(folder, [tmpname(1:min(end,12)), ext]);
+                        cleaner = onCleanup(@() deleteIfPresent(target));
+                    end
+                    save(target, '-struct', 'varsToSave', opts{:});
                     % v7 MAT-files silently skip variables >2GB (warning only)
                     wmsg = lastwarn;
                     if contains(wmsg, 'not saved', 'IgnoreCase', true)
                         error('robust_io:notSaved', ...
                             '%s (file: %s). Use ''-v7.3''.', wmsg, filepath);
                     end
+                    if ~strcmp(target, filepath)
+                        [ok, msg] = movefile(target, filepath, 'f');
+                        if ~ok
+                            error('robust_io:moveFailed', ...
+                                'Could not move %s to %s: %s', target, filepath, msg);
+                        end
+                    end
                 otherwise
                     error('Unsupported mode: %s', mode);
             end
             success = true;
         catch ME
-            fprintf('I/O attempt %d failed: %s\n', attempt, ME.message);
+            clear cleaner % remove the partial file, if any, before retrying
+            fprintf('I/O attempt %d failed: %s%s\n', attempt, ME.message, freeSpaceInfo(filepath));
             if attempt == maxRetries || strcmp(ME.identifier, 'robust_io:notSaved') % deterministic: retrying won't help
                 rethrow(ME);
             else
@@ -79,5 +107,26 @@ function varargout = robust_io(mode, filepath, varargin)
                 attempt = attempt + 1;
             end
         end
+    end
+end
+
+function deleteIfPresent(f)
+    if isfile(f); delete(f); end
+end
+
+function str = freeSpaceInfo(filepath)
+% free space on the drive of filepath (a full disk is a common cause of
+% failed saves, but is not named in the error message of save)
+    str = '';
+    try
+        folder = fileparts(char(filepath));
+        if isempty(folder); folder = pwd; end
+        [ok, attr] = fileattrib(folder); % absolute path
+        if ok
+            bytes = java.io.File(attr.Name).getUsableSpace();
+            str = sprintf(' [free disk space: %.1f GB]', double(bytes)/1e9);
+        end
+    catch
+        % Java not available: skip
     end
 end

@@ -3,7 +3,7 @@ classdef ProcessInit
         description string = ""
         detailed_description string = ""
         processclass char = ''
-        original_path char = pwd
+        original_path char = ''
         original_fname char = ''
         hash char = ''
         superHash char = ''
@@ -32,7 +32,10 @@ classdef ProcessInit
     end
     methods
         function obj = ProcessInit()
-            
+            % property defaults are evaluated only once, when the class is
+            % first loaded: set the current folder here, or it goes stale
+            % after a cd (e.g. to another subject)
+            obj.original_path = pwd;
         end
 
         function save(obj,newpath,type) % type : {'mat', json'}
