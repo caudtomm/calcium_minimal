@@ -186,6 +186,8 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(BasicMovieProcessor('clahe'));
             b.init.description = "CLAHE raw trials";
+            b.parallelItems = true;
+            b.maxMovieBytes = obj.sj.getMaxMovieBytes;
             b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b = b.setDataPath(datapath);            
             
@@ -250,6 +252,8 @@ classdef Preprocessing
             b = b.setDataPath(datapath); % only needed to get b.DataList - b.applyresults will set the new path anyway
             imgref = obj.sj.loadReferenceImg(obj.sj.locations.references.histeq);
             b.Processor = b.Processor.setReference(imgref);
+            b.parallelItems = true;
+            b.maxMovieBytes = obj.sj.getMaxMovieBytes;
 
             % precompute shifts and apply to everything
             comp = pplog('run', @() CorrectBidiScanning(Movie(imgref)).run(true));

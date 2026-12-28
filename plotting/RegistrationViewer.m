@@ -25,27 +25,21 @@ classdef RegistrationViewer
             cols = ceil(sqrt(numFiles));
             rows = ceil(numFiles / cols);
         
-            % Load the first file to get the size of movie.stack
-            disp('Initializing...')
-            movie = robust_io('load',fileList{1}, 'movie').movie;
-            [x, y, z] = size(movie.stack);
+            % Load and subsample each movie (in parallel, if they fit in memory)
+            subsampled = cell(1,numFiles);
+            workdir = pwd; % file paths can be relative to it
+            q = pplog('isquiet');
+            nworkers = memoryCappedWorkers(fileList, 2, obj.sj.getMaxMovieBytes);
+            parfor (i = 1:numFiles, nworkers)
+                subsampled{i} = loadSubsampled(workdir, fileList{i}, q);
+            end
             
-            % Subsample dimensions
-            x = ceil(x / 5);
-            y = ceil(y / 5);
-        
             % Initialize the collage matrix
+            [x, y, z] = size(subsampled{1});
             collage = zeros(rows * x, cols * y, z);
             
             % Add each movie to the collage
             for i = 1:numFiles
-                % Load the movie data
-                disp(fileList{i})
-                movie = robust_io('load',fileList{i}, 'movie').movie;
-                
-                % Subsample the movie stack
-                subsampledStack = movie.stack(1:5:end, 1:5:end, :);
-                
                 % Determine the position in the collage
                 rowIdx = ceil(i / cols);
                 colIdx = mod(i-1, cols) + 1;
@@ -53,8 +47,9 @@ classdef RegistrationViewer
                 % Insert the subsampled movie stack into the collage
                 % (files can differ in length: the collage is as long as
                 % the first one)
-                n = min(z, size(subsampledStack,3));
-                collage((rowIdx-1)*x + (1:x), (colIdx-1)*y + (1:y), 1:n) = subsampledStack(:,:,1:n);
+                n = min(z, size(subsampled{i},3));
+                collage((rowIdx-1)*x + (1:x), (colIdx-1)*y + (1:y), 1:n) = subsampled{i}(:,:,1:n);
+                subsampled{i} = []; % free memory
             end
 
             collage = Movie(collage);
@@ -328,4 +323,13 @@ classdef RegistrationViewer
 
         end
     end
+end
+
+function stack = loadSubsampled(workdir, file, quiet)
+% every 5th pixel of a movie file (path possibly relative to workdir)
+    olddir = cd(workdir);
+    restoredir = onCleanup(@() cd(olddir)); %#ok<NASGU>
+    if ~quiet; disp(file); end
+    movie = robust_io('load',file, 'movie').movie;
+    stack = movie.stack(1:5:end, 1:5:end, :);
 end
