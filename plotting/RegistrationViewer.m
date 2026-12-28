@@ -242,15 +242,9 @@ classdef RegistrationViewer
             zsc_corr = nanzscore(fbf_corr);
 
             % define putatively failed frames
-            putative_fails = [false(1,numFiles) ; zsc_corr < th]; % add one line at the start for frame 1
-            % eliminate the last index of each putatively failed periods:
-            % a good frame would still have low correlation with a bad
-            % frame
+            putative_fails = false(size(zsc_corr,1)+1, numFiles);
             for i = 1:numFiles
-                [thisfails, len] = convertPeriods(putative_fails(:,i));
-                idx = diff(thisfails,[],2)>0; % everything should be positive in principle, but better have some robustness
-                thisfails(idx,2) = thisfails(idx,2)-1;
-                putative_fails(:,i) = convertPeriods(thisfails,true, len);
+                putative_fails(:,i) = flag_failed_frames(zsc_corr(:,i), th);
             end
 
             % return to original location

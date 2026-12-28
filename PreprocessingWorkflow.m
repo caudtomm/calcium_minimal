@@ -85,10 +85,13 @@ p = p.correctBidiScanningHisteq2Raw;
 % p = p.allWarpReg;
 
 % FOR DEPLOYMENT (run on Windows with sufficient RAM (128 GB is optimal))
-p = p.opticflowHisteq2Raw;
+% first pass: single frames (no temporal averaging)
+p = p.opticflowHisteq2Raw(1);
 
-% registration correction
-p = p.correctRegistrationResults;
+% registration correction: failed frames are re-registered with increasing
+% averaging windows; only what still fails after the last one is interpolated
+% or thrown out. Window size of each frame: registration_win_size.csv
+p = p.correctRegistrationResults([3 5]);
 
 %% PCAICA
 % to remove the most highly low-freq-biased IC (usually also the most variant in time)

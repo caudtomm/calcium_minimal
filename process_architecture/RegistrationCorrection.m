@@ -1,10 +1,32 @@
 classdef RegistrationCorrection < MovieProcessing
+    % Corrects failed frames of a registered movie:
+    %   1. re-registers them on temporally averaged data, with increasing
+    %      window sizes (see retry_failed_frames)
+    %   2. interpolates the warps of those that still fail
+    %   3. adds what remains misaligned to the bad periods (NaNs)
+    % For each frame of the movie, the output operation contains
+    % 'final_win_size' (NaN if the final warp is not computed from data) and
+    % 'frame_status' ('registered', 'interpolated', 'discarded', 'badperiod').
     properties
         data_processed
         operation
     end
 
     methods (Static)
+        function warp = registerSnippet(stack, reference_img)
+            % optic flow warps of a stack of frames to reference_img
+
+            tmpdir = tempname;
+            mkdir(tmpdir);
+            cleaner = onCleanup(@() rmdir(tmpdir,'s'));
+
+            p = OpticFlowRegistration(Movie(stack), reference_img);
+            p.init.original_path = tmpdir;
+            p = p.run;
+            warp = p.operation.warp;
+            clear p % before the temporary folder is deleted
+        end
+
         function [hf, frcorrnew, frcorrold] = auditSingleCorrection(thisfail, interp_tp, movie_corrected, movie_oldreg, pl)
             % interp_tp = all_interp_tp{i_fail};
             % thisfail = thisfails(i_fail,:);
@@ -92,6 +114,26 @@ classdef RegistrationCorrection < MovieProcessing
             preregistered_movie = obj.operation.preregmovie;
             obj.data_processed = obj.data_raw;
 
+            % load transformation maps;
+            transform = robust_io('load',transforminit).process.operation;
+
+            % bad periods of the input
+            if isempty(movie.badperiods)
+                bps = false(movie.nfr,1);
+            else
+                bps = convertPeriods(movie.badperiods(:,2:3),1,movie.nfr);
+            end
+
+            % per-frame log
+            first_win_size = NaN; % unknown: registered before it was stored
+            if isfield(transform,'win_size'); first_win_size = transform.win_size; end
+            win_size = nan(movie.nfr,1);
+            win_size(~bps) = first_win_size;
+            status = repmat("registered",movie.nfr,1);
+            status(bps) = "badperiod";
+            obj.operation.final_win_size = win_size;
+            obj.operation.frame_status = status;
+
             if sum(fail_idx)==0 % 
                 disp('It looks like there are no fails for this trial: YAY!');
                 movie_oldreg = robust_io('load',preregistered_movie, 'movie').movie;
@@ -99,12 +141,26 @@ classdef RegistrationCorrection < MovieProcessing
                 return
             end
 
-            % load transformation maps;
-            transform = robust_io('load',transforminit).process.operation;
+            % retry failed frames with larger averaging windows
+            frame_ids = find(~bps);
+            fails = fail_idx(~bps);
+            if ~isempty(obj.operation.retry_win_sizes)
+                movie_oldreg = robust_io('load',preregistered_movie, 'movie').movie;
+                source = robust_io('load',obj.operation.warpsource, 'movie').movie.stack;
+                ref = obj.operation.warpsource_ref;
+                [transform.warp, win_size(~bps), fails] = retry_failed_frames( ...
+                    movie.stack(:,:,~bps), movie_oldreg.stack(:,:,~bps), ...
+                    transform.warp, fails, win_size(~bps), ...
+                    obj.operation.retry_win_sizes, th, frame_ids, ...
+                    @(idx) source(:,:,frame_ids(idx)), ...
+                    @(stack) RegistrationCorrection.registerSnippet(stack, ref));
+                clear movie_oldreg source
+            end
 
-            % list failed periods
-            bps = convertPeriods(movie.badperiods(:,2:3),1,movie.nfr);
-            thisfails = convertPeriods(fail_idx(~bps)); % [start, end] without the bad periods
+            % interpolate the warps of the frames that still fail
+            thisfails = convertPeriods(fails); % [start, end] without the bad periods
+            win_size(frame_ids(fails)) = NaN;
+            status(frame_ids(fails)) = "interpolated";
             numfails = height(thisfails);
             
             all_interp_tp = cell(numfails,1);
@@ -152,6 +208,10 @@ classdef RegistrationCorrection < MovieProcessing
             frcorrnew = tmp; clear tmp
             idx_bad = frcorrnew<th;
             bps(idx_bad) = true;
+            win_size(idx_bad) = NaN;
+            status(idx_bad) = "discarded";
+            obj.operation.final_win_size = win_size;
+            obj.operation.frame_status = status;
             bps = convertPeriods(bps);
 
             firstcol = [];

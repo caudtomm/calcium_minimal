@@ -71,6 +71,21 @@ classdef Preprocessing
                 'UniformOutput', false);
         end
 
+        function saveWinSizeLog(obj, results, filename)
+            % one row per movie frame: averaging window its final warp was
+            % computed with (NaN if interpolated, discarded or bad period)
+            stems = obj.subjectFileStems;
+            tabs = cell(numel(results),1);
+            for i = 1:numel(results)
+                win_size = results{i}.operation.final_win_size;
+                status = results{i}.operation.frame_status;
+                frame = (1:numel(win_size))';
+                movie = repmat(string(stems{i}), numel(win_size), 1);
+                tabs{i} = table(movie, frame, win_size, status);
+            end
+            writetable(vertcat(tabs{:}), filename);
+        end
+
         function stage(obj, fmt, varargin)
             % announce a processing stage; applies obj.verbose
             pplog('quiet', ~obj.verbose);
@@ -382,7 +397,12 @@ classdef Preprocessing
             cd(fullfiletol(obj.sj.locations.subject_datapath))
         end
 
-        function [obj, b] = opticflowregRaw(obj)
+        function [obj, b] = opticflowregRaw(obj, win_size)
+            % win_size: temporal averaging window [frames] to compute the warps
+            arguments
+                obj
+                win_size double = 1
+            end
             obj.stage('Optic flow registration (raw)');
             % prep raw trials
             cd(fullfiletol(obj.sj.locations.subject_datapath))
@@ -392,6 +412,7 @@ classdef Preprocessing
             
             % initialize Batch Process
             b = BatchProcess(OpticFlowRegistration);
+            b.Processor.win_size = win_size;
             b.init.description = "OpticFlow alignment of raw trials to the rigidreg reference image";
             b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b.keepOperationsInMemory = false; % warps stay on disk in inits/<hash>.mat
@@ -420,7 +441,12 @@ classdef Preprocessing
             cd(fullfiletol(obj.sj.locations.subject_datapath))
         end
     
-        function [obj, b] = opticflowregHisteq(obj)
+        function [obj, b] = opticflowregHisteq(obj, win_size)
+            % win_size: temporal averaging window [frames] to compute the warps
+            arguments
+                obj
+                win_size double = 1
+            end
             obj.stage('Optic flow registration (CLAHE)');
             % prep raw trials
             cd(fullfiletol(obj.sj.locations.subject_datapath))
@@ -430,6 +456,7 @@ classdef Preprocessing
             
             % initialize Batch Process
             b = BatchProcess(OpticFlowRegistration);
+            b.Processor.win_size = win_size;
             b.init.description = "OpticFlow alignment of raw trials to the rigidreg reference image";
             b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b.keepOperationsInMemory = false; % warps stay on disk in inits/<hash>.mat
@@ -459,8 +486,13 @@ classdef Preprocessing
             cd(fullfiletol(obj.sj.locations.subject_datapath))
         end
 
-        function [obj, b] = opticflowHisteq2Raw(obj)
-            [obj,b] = obj.opticflowregHisteq();
+        function [obj, b] = opticflowHisteq2Raw(obj, win_size)
+            % win_size: temporal averaging window [frames] to compute the warps
+            arguments
+                obj
+                win_size double = 1
+            end
+            [obj,b] = obj.opticflowregHisteq(win_size);
             obj.stage('Optic flow registration: apply CLAHE warps to raw trials');
             
             % apply computed shifts to the raw data
@@ -507,7 +539,18 @@ classdef Preprocessing
 
         % _________________________________________________
         
-        function [obj, b] = correctRegistrationResults(obj)
+        function [obj, b] = correctRegistrationResults(obj, retry_win_sizes)
+            % retry_win_sizes: temporal averaging windows [frames, odd] used
+            % to re-register failed frames, one pass each. Frames that still
+            % fail after the last pass are interpolated or thrown out.
+            % []: no retry.
+            arguments
+                obj
+                retry_win_sizes double {mustBeInteger, mustBePositive} = [3 5]
+            end
+            if any(mod(retry_win_sizes,2)==0)
+                error('Window sizes must be odd (centered on the frame).');
+            end
             obj.stage('Registration correction');
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials_opticflowwarp_fromhisteq; % < path to pre-egistered movies
@@ -526,7 +569,11 @@ classdef Preprocessing
             th = -5;
             v = RegistrationViewer(obj.sj,datapath);
             [~,~,putative_fails,hf] = v.QC(th); % identifying putatively failed frames
-            savefig(hf, fullfile(datapath,'pre-correction_qc.fig'));
+            close(hf) % only the QC figure of the final result is saved
+
+            % CLAHE movies and reference, to recompute warps from
+            warpsources = obj.sj.getFileListInSubfolder(obj.sj.locations.histeqtrials);
+            warpsource_ref = obj.sj.loadReferenceImg(obj.sj.locations.references.histeq);
 
             % load batchprocess json (to have a list of init subhashes for the transformation outputs of each file)
             bias = 0; if contains(datapath,'2'); bias = numFiles; end
@@ -542,6 +589,9 @@ classdef Preprocessing
                 op.preregmovie = fileList{i};
                 op.transforminit = fullfile(datapath,'inits',[initlist{i},'.mat']);
                 op.zscorethresh = th;
+                op.retry_win_sizes = retry_win_sizes;
+                op.warpsource = warpsources{i};
+                op.warpsource_ref = warpsource_ref;
 
                 results{i}.operation = op;
 
@@ -551,7 +601,7 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(RegistrationCorrection);
             b.init.description = "Corrected registration results";
-            b.init.detailed_description = "re-registered failed frames + added uncorrectable frames to badperiods";
+            b.init.detailed_description = "re-registered failed frames (window sizes: " + mat2str(retry_win_sizes) + ") + interpolated the remaining ones + added uncorrectable frames to badperiods";
             b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b.results = results;
 
@@ -562,6 +612,9 @@ classdef Preprocessing
             sourceFolder = fullfiletol(sourcepath, b.OutFolder);
             destinationFolder = obj.sj.locations.rawtrials_opticflowwarp_fromhisteq_corrected;
             movedirTC(sourceFolder,destinationFolder)
+
+            % log the final window size of each frame
+            obj.saveWinSizeLog(b.results, fullfile(destinationFolder,'registration_win_size.csv'));
             
             % new QC on the output
             v = RegistrationViewer(obj.sj,destinationFolder);

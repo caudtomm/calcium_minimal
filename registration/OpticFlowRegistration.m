@@ -2,6 +2,11 @@ classdef OpticFlowRegistration < Registration
     properties
         % Re-instantiate inherited properties
         data_processed Movie
+
+        % temporal averaging window [frames] applied before computing the
+        % warps (1: none). The warps are applied to the single frames only
+        % when reapplied to a movie (precomputed operation).
+        win_size (1,1) double {mustBeInteger, mustBePositive} = 1
     end
 
     methods (Access=protected)
@@ -34,7 +39,7 @@ classdef OpticFlowRegistration < Registration
                 data_raw.path.fname = ['temp',data_raw.path.fname];
                 if isa(data_raw,'Movie')
                     % TiffFilename = data_raw.save(obj.init.original_path,'tif','',true);
-                    movie_out = BasicMovieProcessor('movmean',data_raw).run('win_size',1).data_processed;
+                    movie_out = BasicMovieProcessor('movmean',data_raw).run('win_size',obj.win_size).data_processed;
                     TiffFilename = movie_out.save(obj.init.original_path,'tif','',true);
                 else
                     error('data type not recognised')
@@ -75,6 +80,7 @@ classdef OpticFlowRegistration < Registration
                 operation = robust_io('load',fullfiletol(fpathout,'statistics.mat'));
                 operation.warp = warp;
                 operation.idx_valid = idx_valid;
+                operation.win_size = obj.win_size;
     
                 % clean up: delete temporary tiff file
                 obj.init.internal_settings.input_file = []; % needed because obj retains an active reference to TiffFilename
