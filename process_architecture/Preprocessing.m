@@ -4,6 +4,7 @@ classdef Preprocessing
         autosave logical = false
         pl logical = true % whether to plot stuff
         verbose logical = true % false: only stage headers, progress bars and warnings
+        headless logical = false % true: never show figure windows (figure files are saved all the same)
     end
 
     methods (Static)
@@ -76,6 +77,18 @@ classdef Preprocessing
             pplog('quiet', ~obj.verbose);
             pplog('stage', fmt, varargin{:});
         end
+
+        function restore = hideFigures(obj)
+            % headless mode: figures are created hidden for as long as the
+            % output is kept in the calling method (also cleared on error).
+            % Not applied to the whole session, so that the interactive
+            % steps (selectROIs, TracesQC) still show their windows.
+            restore = [];
+            if ~obj.headless; return; end
+            previous = get(groot,'DefaultFigureVisible');
+            set(groot,'DefaultFigureVisible','off');
+            restore = onCleanup(@() set(groot,'DefaultFigureVisible',previous));
+        end
     end
 
     methods
@@ -89,6 +102,7 @@ classdef Preprocessing
                 loc char = obj.sj.locations.rawtrials_rigidreg
             end
             obj.stage('Update subject anatomy/reference/local-corr from %s', loc);
+            restorefigs = obj.hideFigures(); %#ok<NASGU> until this method returns
 
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             
@@ -222,6 +236,7 @@ classdef Preprocessing
     
         function [obj, b] = correctBidiScanningHisteq(obj)
             obj.stage('Bidirectional scan correction (CLAHE)');
+            restorefigs = obj.hideFigures(); %#ok<NASGU> until this method returns
             % prep histeq trial movies
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.histeqtrials;
@@ -511,6 +526,7 @@ classdef Preprocessing
         
         function [obj, b] = correctRegistrationResults(obj)
             obj.stage('Registration correction');
+            restorefigs = obj.hideFigures(); %#ok<NASGU> until this method returns
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials_opticflowwarp_fromhisteq; % < path to pre-egistered movies
             sourcepath = obj.sj.locations.rawtrials; % < path to raw movies
@@ -528,6 +544,7 @@ classdef Preprocessing
             th = -5;
             v = RegistrationViewer(obj.sj,datapath);
             [~,~,putative_fails,hf] = v.QC(th); % identifying putatively failed frames
+            reopen_visible(hf);
             savefig(hf, fullfile(datapath,'pre-correction_qc.fig'));
 
             % load batchprocess json (to have a list of init subhashes for the transformation outputs of each file)
@@ -568,6 +585,7 @@ classdef Preprocessing
             % new QC on the output
             v = RegistrationViewer(obj.sj,destinationFolder);
             [~,~,~,hf] = v.QC(th);
+            reopen_visible(hf);
             savefig(hf, fullfile(destinationFolder,'post-correction_qc.fig'));
 
             % save anatomy and visualization results to disk
@@ -580,6 +598,7 @@ classdef Preprocessing
                 idx double = []
             end
             obj.stage('Subtract IC');
+            restorefigs = obj.hideFigures(); %#ok<NASGU> until this method returns
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials_opticflowwarp_fromhisteq_corrected;
 
@@ -791,5 +810,5 @@ end
 
 function trySaveFig(fig, fname)
 % best effort: a figure that cannot be saved is skipped
-    try; saveas(fig, fname, 'fig'); catch; end
+    try; reopen_visible(fig); saveas(fig, fname, 'fig'); catch; end
 end

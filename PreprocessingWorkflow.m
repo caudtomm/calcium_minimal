@@ -18,6 +18,10 @@ cd(fullfile(drive,datafolder,subjectID))
 quiet = true;
 pplog('quiet', quiet);
 
+% headless: don't show figure windows during preprocessing (figure files are
+% still saved). Steps that need manual input still open their windows.
+headless = false;
+
 %% bad period inference (manual input required)
 
 % raw reference from references/rawtrials/metadata.json, saved as a Snippet
@@ -39,6 +43,7 @@ p = Preprocessing;
 %optional
 p.autosave = true;
 p.verbose = ~quiet;
+p.headless = headless;
 
 %% create fish (autosaving never applies to subject creation)
 
