@@ -479,7 +479,8 @@ classdef PCAICA < MovieProcessing
                 nexttile
                 weightmap = wmaps{varidx(i)}; % plot in order of decreasing IC variance in time
 
-                figure(hf(1));
+                % (unlike figure(h), this does not make a hidden figure visible)
+                set(groot,'CurrentFigure',hf(1));
                 %subplot(2,5,i)
                 y = weightmap;
                 imagesc(y)
@@ -487,7 +488,7 @@ classdef PCAICA < MovieProcessing
                 axis square
                 xticklabels([]),yticklabels([])
 
-                figure(hf(2));
+                set(groot,'CurrentFigure',hf(2));
                 %subplot(2,5,i)
                 y = BasicMovieProcessor('clahe',Movie(weightmap)).run().data_processed.timeavg;
                 imagesc(y)

@@ -172,7 +172,7 @@ methods
         hf = plotOperation(obj,true);
 
         % optional saving
-        if s; savefig('bidi_shifts.fig'); end
+        if s; reopen_visible(hf); savefig(hf,'bidi_shifts.fig'); end
         
         disp(' done')
     end
