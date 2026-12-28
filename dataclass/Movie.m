@@ -509,8 +509,9 @@ classdef Movie
                         v.FrameRate = obj.fs;
                         open(v);
 
+                        maxval = obj.getmaxval; % whole-stack statistic
                         for frame = 1:obj.nfr
-                            normframe = obj.stack(:, :, frame)/obj.getmaxval;
+                            normframe = obj.stack(:, :, frame)/maxval;
                             normframe(normframe>1) = 1;
                             normframe(normframe<0) = 0;
                             writeVideo(v,normframe);

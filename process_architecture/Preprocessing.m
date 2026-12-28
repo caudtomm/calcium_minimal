@@ -488,6 +488,11 @@ classdef Preprocessing
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             datapath = obj.sj.locations.rawtrials;
             b.init.detailed_description = "Result warp applied to raw trials";
+            % applying warps is serial, unlike computing them (compensate_recording
+            % is already parallel over frames): parallel over trials here only
+            b.parallelItems = true;
+            b.maxMovieBytes = obj.sj.getMaxMovieBytes;
+            b.moviesPerWorker = 8; % incl. the warp (2) and intermediate copies
             b = b.applyresults(datapath);
             
             % move to layer 1 dir
@@ -577,6 +582,9 @@ classdef Preprocessing
             b.init.detailed_description = "re-registered failed frames + added uncorrectable frames to badperiods";
             b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b.results = results;
+            b.parallelItems = true;
+            b.maxMovieBytes = obj.sj.getMaxMovieBytes;
+            b.moviesPerWorker = 8; % incl. the warp (2) and intermediate copies
 
             % run
             b = b.applyresults(sourcepath);
