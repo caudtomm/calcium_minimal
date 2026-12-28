@@ -24,18 +24,9 @@ methods (Static)
         
         [N, num_pairs, ~] = size(S);
     
-        phase_shifts_all = zeros(N, num_pairs);
-        s2_corrected_all = zeros(N, num_pairs);
-        hf = [];
-    
-        for p = 1:num_pairs
-            s1 = S(:,p,1);
-            s2 = S(:,p,2);
-            [s2_corrected, phase_shifts] = ...
-                CorrectBidiScanning.estimate_g_and_correct(s1, s2, num_iters, false);
-            s2_corrected_all(:,p) = s2_corrected;
-            phase_shifts_all(:,p) = phase_shifts;
-        end
+        % all line pairs at once
+        [s2_corrected_all, phase_shifts_all] = ...
+            CorrectBidiScanning.estimate_g_and_correct(S(:,:,1), S(:,:,2), num_iters, false);
         
         % Compute consensus g
         g_consensus = median(phase_shifts_all, 2); % MEDIAN
@@ -55,8 +46,10 @@ methods (Static)
     end
 
     function [s2_corrected, phase_shifts] = estimate_g_and_correct(s1, s2, num_iters, pl)
+        % s1, s2: [samples, line pairs]; each column is treated independently
+        
         % Parameters
-        N = length(s1);
+        N = height(s1);
         window_sizes = round(linspace(N/4, N/20, num_iters)); % Iterative window sizes
         
         % Initialize phase shift estimate and correction result
@@ -70,22 +63,29 @@ methods (Static)
             half_win = floor(win_size / 2);
             local_shifts = zeros(size(s1));
             
-            % Compute local shifts using cross-correlation
+            % Compute local shifts using cross-correlation (via FFT, for
+            % all line pairs at once; as max(xcorr(win_s1, win_s2)))
+            M = 2*half_win + 1; % samples per window
+            nfft = 2^nextpow2(2*M - 1);
             for i = half_win+1:N-half_win
-                win_s1 = s1(i-half_win:i+half_win);
-                win_s2 = s2_corrected(i-half_win:i+half_win);
-                [xc, lags] = xcorr(win_s1 - mean(win_s1), win_s2 - mean(win_s2));
-                [~, max_idx] = max(xc);
-                local_shifts(i) = lags(max_idx);
+                win_s1 = s1(i-half_win:i+half_win,:);
+                win_s2 = s2_corrected(i-half_win:i+half_win,:);
+                xc = real(ifft(fft(win_s1 - mean(win_s1,1), nfft, 1) .* ...
+                    conj(fft(win_s2 - mean(win_s2,1), nfft, 1)), [], 1));
+                % sort by lag: -(M-1) to M-1
+                [~, max_idx] = max(xc([nfft-M+2:nfft, 1:M],:), [], 1);
+                local_shifts(i,:) = max_idx - M;
             end
             
             % Smooth the local shifts using interpolation
-            phase_shifts = phase_shifts + movmean(local_shifts,half_win);
+            phase_shifts = phase_shifts + movmean(local_shifts,half_win,1);
             
             % Apply correction
             t = [1:N]';
             g_inv = t - phase_shifts; % g^-1 maps corrected time back to original
-            s2_corrected = interp1(t, s2, g_inv, 'linear', 'extrap'); 
+            for p = 1:width(s2)
+                s2_corrected(:,p) = interp1(t, s2(:,p), g_inv(:,p), 'linear', 'extrap');
+            end
             
             if pl
                 % Plot results
@@ -100,31 +100,33 @@ methods (Static)
         end
     end
 
-    function img_out = applycorrection(img_in,fwd_transform)
+    function out = applycorrection(in,fwd_transform)
+        % in: image or movie [lines, pixels, frames]. The transform is the
+        % same for all even lines, so they are interpolated together, in
+        % blocks of frames to limit the size of temporary arrays.
         arguments
-            img_in double
+            in
             fwd_transform double 
         end
+
+        BLOCK_BYTES = 64e6; % of double data per block
         
-        img_out = img_in;
+        out = in;
+        [num_lines, N, num_frames] = size(in);
+        idxeven = 2:2:num_lines;
+        if isempty(idxeven) || num_frames == 0; return; end
 
-        N = height(img_in);
-        idxeven = mod(1:N,2) == 0;
-        s = [img_in(idxeven,:)]'; % even lines
-
-        % Apply correction to lines
-        [N,num_lines] = size(s);
-        s_corrected = zeros(N, num_lines);
         t = (1:N)';
-        g_inv = t - fwd_transform; % Inverse mapping
+        g_inv = t - fwd_transform(:); % Inverse mapping
         
-        for p = 1:num_lines
-            thisline = s(:, p);
-            s_corrected(:, p) = interp1(t, thisline, g_inv, 'linear', 'extrap');
+        blocksize = max(1, floor(BLOCK_BYTES / (8*numel(idxeven)*N)));
+        for first = 1:blocksize:num_frames
+            fr = first:min(first+blocksize-1, num_frames);
+            s = permute(double(in(idxeven,:,fr)), [2 1 3]); % [pixels, even lines, frames]
+            sz = size(s);
+            s = interp1(t, reshape(s,N,[]), g_inv, 'linear', 'extrap');
+            out(idxeven,:,fr) = permute(reshape(s,[N, sz(2:end)]), [2 1 3]);
         end
-
-        % reconstruct image
-        img_out(idxeven,:) = s_corrected';
     end
 end
 
@@ -195,16 +197,7 @@ methods
         movie = obj.data_raw;
         fwd_transform = obj.operation.fwd_transform_consensus;
         movie_out = movie;
-        % Preallocate output array
-        [rows, cols, frames] = size(movie.stack);
-        stack_out = zeros(rows, cols, frames, 'like', movie.stack);
-        
-        % loop frame-by-frame
-        for i = 1:movie.nfr
-            thisframe = movie.stack(:,:,i);
-            stack_out(:,:,i) = obj.applycorrection(thisframe,fwd_transform);
-        end
-        movie_out.stack = stack_out;
+        movie_out.stack = obj.applycorrection(movie.stack,fwd_transform);
 
         % store output
         obj.data_processed = movie_out;

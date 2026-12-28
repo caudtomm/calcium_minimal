@@ -40,8 +40,10 @@ classdef (Abstract) Process
             obj = obj.resetHash;
         end
 
-        function obj = resetHash(obj)
-            obj.hash = obj.setHash;
+        function obj = resetHash(obj, newhash)
+            % newhash: optional, a new random hash by default
+            if nargin < 2; newhash = obj.setHash; end
+            obj.hash = newhash;
             obj.init.hash = obj.hash;
         end
 

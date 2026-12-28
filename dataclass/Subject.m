@@ -772,6 +772,17 @@ classdef Subject
             end
         end
 
+        % In-memory size [bytes] of the largest movie file, as double
+        % (0 if unknown)
+        function bytes = getMaxMovieBytes(obj)
+            bytes = 0;
+            try
+                bytes = 8 * numel(obj.reference_img) * max(obj.getNFramesPerFile);
+            catch % no frame counts in this Subject
+            end
+            if isempty(bytes); bytes = 0; end
+        end
+
         % Method to set list of files
         function filenames = getFileNames(obj)
             filenames = {obj.filelist(:).name}';

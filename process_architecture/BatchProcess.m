@@ -21,6 +21,17 @@ classdef BatchProcess < Process
         % Folder holding the per-trial <hash>.mat files of obj.results.
         % Set by run(); update it if the output folder is moved.
         InitsPath char = ''
+        % If true, items are processed in parallel, one per worker: each
+        % worker loads, processes and saves whole movies, so only as many
+        % are used as fit in memory (see memoryCappedWorkers). Meant for
+        % processors that are not themselves parallel. Ignored if heavy
+        % results are kept in memory.
+        parallelItems logical = false
+        % Upper limit to the number of workers (e.g. for shared machines)
+        maxWorkers double = Inf
+        % In-memory size of the largest movie, if known. Otherwise it is
+        % estimated from the file sizes.
+        maxMovieBytes double = 0
     end
 
     properties (SetAccess = private)
@@ -99,6 +110,27 @@ classdef BatchProcess < Process
         end
     end
     
+    methods (Static, Hidden)
+        function [result, processor] = runItemOnWorker(obj, item, prior, itemhash, ...
+                islast, workdir, doapplyresults, outpath, outpath_inits, q, dq)
+            % process one item as a batch of its own (see runItemsParallel).
+            % processor is only returned for the last item
+            pplog('worker', q, dq);
+            olddir = cd(workdir);
+            restoredir = onCleanup(@() cd(olddir)); %#ok<NASGU>
+
+            obj.DataList = {item};
+            if doapplyresults; obj.results = {prior}; end
+            obj = pplog('run', @() obj.processItem(1, doapplyresults, ...
+                outpath, outpath_inits, itemhash));
+
+            result = obj.results{1};
+            processor = [];
+            if islast; processor = obj.Processor; end
+            if q; send(dq, 1); end
+        end
+    end
+
     methods (Access = protected, Static)
         function data = loadData(item)            
             % Load data from one item of the file list
@@ -154,13 +186,23 @@ classdef BatchProcess < Process
             mkdir(outpath_inits);
 
             % call specific process FOR each file;
-            pplog('start', nData, 'files');
-            for idx = 1:nData 
-                % in quiet mode, all console output of this item is captured
-                obj = pplog('run', @() obj.processItem(idx, doapplyresults, outpath, outpath_inits));
-                pplog('tick');
+            nworkers = 0;
+            if obj.parallelItems && ~obj.init.keep_heavy_res_in_memory
+                % input and output movie, plus one for saving
+                nworkers = memoryCappedWorkers(fullfiletol(obj.DataPath, obj.DataList), ...
+                    3, obj.maxMovieBytes, obj.maxWorkers);
             end
-            pplog('done');
+            if nworkers > 0
+                obj = obj.runItemsParallel(nworkers, doapplyresults, outpath, outpath_inits);
+            else
+                pplog('start', nData, 'files');
+                for idx = 1:nData 
+                    % in quiet mode, all console output of this item is captured
+                    obj = pplog('run', @() obj.processItem(idx, doapplyresults, outpath, outpath_inits));
+                    pplog('tick');
+                end
+                pplog('done');
+            end
             
             obj.InitsPath = absPath(outpath_inits);
 
@@ -172,8 +214,46 @@ classdef BatchProcess < Process
             pplog('run', @() save(getLight(obj,true),outpath)); % internal save fun
         end        
 
-        function obj = processItem(obj, idx, doapplyresults, outpath, outpath_inits)
+        function obj = runItemsParallel(obj, nworkers, doapplyresults, outpath, outpath_inits)
+            % same as calling processItem on each item in order, on workers
+            nData = numel(obj.DataList);
+            items = obj.DataList;
+            if doapplyresults; prior = obj.results(1:nData); else; prior = cell(1,nData); end
+            % drawn together: workers seeding their own from the clock
+            % could end up with the same hash
+            rng('shuffle');
+            hashes = cellstr(char(randi([97 122], nData, 20)));
+
+            template = obj; % sent to all workers: leave out what is per item
+            template.results = {};
+            template.DataList = {};
+            template.nameFilter = {};
+            template.init.subHash = {};
+
+            workdir = pwd; % paths can be relative
+            res = cell(1,nData);
+            lastproc = cell(1,nData);
+
+            q = pplog('isquiet'); dq = [];
+            pplog('start', nData, 'files');
+            if q; dq = pplog('queue'); end
+            parfor (idx = 1:nData, nworkers)
+                [res{idx}, lastproc{idx}] = BatchProcess.runItemOnWorker(template, ...
+                    items{idx}, prior{idx}, hashes{idx}, idx == nData, workdir, ...
+                    doapplyresults, outpath, outpath_inits, q, dq);
+            end
+            pplog('done');
+
+            % same final state as the serial loop
+            obj.results(1:nData) = res;
+            obj.init.subHash = [obj.init.subHash(:); hashes(:)];
+            obj.Processor = lastproc{nData};
+            obj = getLight(obj,true);
+        end
+
+        function obj = processItem(obj, idx, doapplyresults, outpath, outpath_inits, itemhash)
             % load, process and save item idx of obj.DataList
+            % itemhash: optional, a new random hash by default
             data = obj.loadData(fullfiletol(obj.DataPath, obj.DataList{idx}));
             fields = fieldnames(data);
             data = data.(fields{1});
@@ -184,7 +264,11 @@ classdef BatchProcess < Process
             end
             
             % load data into processor
-            obj.Processor = obj.Processor.resetHash;
+            if nargin < 6
+                obj.Processor = obj.Processor.resetHash;
+            else
+                obj.Processor = obj.Processor.resetHash(itemhash);
+            end
             obj.Processor = obj.loadProcessor(obj.Processor,data);
             clear data
             if doapplyresults
