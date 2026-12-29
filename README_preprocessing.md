@@ -60,8 +60,10 @@ Without an odor log or stimulus series, the data is treated as one continuous re
 | Initialize variables, locations | Reads the config, moves into the subject folder | |
 | Bad period inference | Builds the reference image, flags bad frames | **GUI:** set the threshold, review and edit the bad periods, then *Save and Close* |
 | Input checks | Reports `ERROR` / `WARN` / `OK` for the inputs | **Fix all errors before continuing** |
-| Startup, create / load fish | Creates the subject (`fish1.mat`) | Confirm if asked to overwrite |
-| Early preprocessing, bidi correction | NaNs bad frames, applies CLAHE, corrects the scan artefact | |
+| Startup preprocessing | Sets autosave, verbosity and headless mode | |
+| Create fish | Creates the subject (`fish1.mat`), replaces bad frames with NaNs, writes `trials/sidebyside.avi` | Confirm if asked to overwrite. **Recommended:** check the movie (see below) |
+| Load fish | Loads `fish1.mat` into `p.sj` | Must be run from the subject folder (see below) |
+| Early preprocessing | Applies CLAHE, corrects the bidirectional scan artefact | |
 | Registration | Optic-flow registration and correction (slow) | |
 | PCAICA | Removes the most low-frequency-biased component | |
 | Select registration source | Updates anatomy and reference images | Inspect the registration first |
@@ -74,6 +76,24 @@ In the bad period GUI, the threshold gives the automatic labels; manual edits ov
 - **Reopening:** saved labels come back as *pre-existing*. Click *Use pre-existing* to continue from them; otherwise saving replaces them (the old CSV is kept as `.bak.csv`).
 
 Bad periods are saved to `orig_trials/<subjectID>_badperiods.csv` (`trial,start,end`; `trial` is the file position).
+
+### Checking the bad periods before continuing
+
+After *create fish*, watch `trials/sidebyside.avi` for remaining motion artefacts. It shows all movie files next to each other, with bad periods in black:
+
+- **Trial:** tiles run left to right, then top to bottom, in the order of the CSV's `trial` column.
+- **Frame:** no frames are skipped, so movie frame n is frame n of each file.
+- **Length:** the movie is as long as the first file. Longer files are cut off, and shorter ones turn black at the end.
+
+If something needs fixing:
+
+1. Update `orig_trials/<subjectID>_badperiods.csv`, by hand or in the GUI.
+2. Delete the contents of `trials/` and the trial `.mat` files in `orig_trials/` (trial `.mat` files only; keep the `.tif` files).
+3. Run *create fish* again and check the new movie.
+
+*Create fish* leaves MATLAB in `trials/`. `cd` back to the subject folder before running *load fish*, or `fish1.mat` is not found.
+
+### Console output
 
 Set `quiet = false` near the top for detailed output.
 
@@ -88,6 +108,6 @@ The last sections combine subjects listed in `data_record` and save the result, 
 ## Resuming and re-running
 
 - **Resume an existing subject:** run the sections up to *startup preprocessing*, skip *create fish*, then run *load fish* and continue from the step you need.
-- **Changed the bad periods?** Delete the trial `.mat` files in `orig_trials`, or the old ones are reused.
+- **Changed the bad periods?** Delete the trial `.mat` files in `orig_trials` (or the old bad periods are reused), run *create fish* again, then redo every later step.
 - **Re-ran registration?** Delete `pcaica.mat` and `pcaica_w.mat` in the subject folder, or the old decomposition is reused.
 - Existing output folders are overwritten.

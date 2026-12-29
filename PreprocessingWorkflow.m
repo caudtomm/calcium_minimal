@@ -66,6 +66,12 @@ subjectID = cfg.subjectID;
 group = cfg.group;
 odordelay = cfg.odordelay;
 p = p.createSubject(subjectID,group,drive,datafolder,odordelay);
+% remove bad periods and replace them with nan frames
+p = p.replaceBadPeriodsWithNans;
+
+% RECOMMENDED: check the trials/sidebyside.avi movie for any remaining 
+% motion artefacts and update orig_trials/*_badperiods.csv. then, delete 
+% trials/* and orig_trials/*.mat (trial mats only!) and rerun this cell.
 
 %% load fish
 load('fish1.mat')
@@ -75,14 +81,10 @@ p.sj = fish1; clear fish1
 % --------
 
 %% early preprocessing
-
-% remove bad periods and replace them with nan frames
-p = p.replaceBadPeriodsWithNans;
-
 % histogram equalization
 p = p.claheRawTrials;
 
-%% correct bidirectional scan artefact
+% correct bidirectional scan artefact
 p = p.correctBidiScanningHisteq2Raw;
 
 %% registration
