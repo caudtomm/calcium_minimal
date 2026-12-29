@@ -166,10 +166,10 @@ classdef (Abstract) Process
                             warning('Type of %s is not explicitly handled. Setting to empty.', propName);
                             obj.(propName) = [];
                     end
-                else
-                    % Property does not exist; issue a warning
-                    warning('Property %s does not exist in object of class %s.', propName, class(obj));
                 end
+                % Properties the class does not have are skipped: heavyProperties
+                % is shared by all Process subclasses, and e.g. BatchProcess
+                % holds no movie data of its own
             end
 
             % recursion
