@@ -12,21 +12,11 @@ function [periods, len] = convertPeriods(X,reverse, len)
         % no transitions to detect if everything is one single period
         if len > 0 && all(X); periods = [1, len]; return; end
     
-        pstart = find(diff(X)==1)+1;
-        pend = find(diff(X)==-1);
-
-        % make sure array length is consistent
-        if numel(pstart) > numel(pend)
-            pend = [pend; length(X)];
-        elseif numel(pstart) < numel(pend)
-            pstart = [1; pstart];
-        end
-
-        % make sure periods are not staggered
-        if ~isempty(pend) && ~isempty(pstart) && pend(1)<pstart(1)
-            pend = [pend; length(X)];
-            pstart = [1; pstart];
-        end
+        % pad with false so that periods touching either end (or covering
+        % the whole vector) are detected
+        d = diff([false; X(:); false]);
+        pstart = find(d==1);
+        pend = find(d==-1)-1;
         
         periods = [pstart, pend];
     else % X is a period matrix [:,[pstart, pend]]

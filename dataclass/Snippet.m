@@ -35,6 +35,12 @@ classdef Snippet < Movie
 
             % cut stack
             obj.stack = obj.stack(:,:,frameinterval);
+            % drop values cached for the full-length source movie
+            for f = {'nfr','timeavg_image','mean_all','std_all'}
+                if isfield(obj.metadata,f{1})
+                    obj.metadata = rmfield(obj.metadata,f{1});
+                end
+            end
             obj = obj.checkAgain(); % update frameavg and other properties
             obj.frameinterval = frameinterval(:);
             

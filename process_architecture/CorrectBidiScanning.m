@@ -239,6 +239,7 @@ function hf = plotOperation(obj,s)
     subplot(233); imagesc(op.images(:,:,3)); ax3 = gca; % consensus correction
     title('consensus correction'); axis square
     linkaxes([ax1, ax2, ax3],'xy')
-    subplot(234); imagesc(op.phase_shifts_all'); clim([min(g) max(g)])
+    subplot(234); imagesc(op.phase_shifts_all');
+    if max(g) > min(g); clim([min(g) max(g)]); end % clim needs a non-empty range
     subplot(224); plot(g); axis tight
 end

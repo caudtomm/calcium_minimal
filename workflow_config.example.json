@@ -10,7 +10,7 @@
 
     "experiment": {
         "datafolder": "path\\to\\general\\datafolder",
-        "data_record": "path\\to\\general\\data_record.csv",
+        "data_record": "path\\to\\general\\data_record.csv"
     },
 
     "postprocessing": {

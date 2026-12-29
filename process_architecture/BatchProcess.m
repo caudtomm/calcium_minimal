@@ -32,6 +32,9 @@ classdef BatchProcess < Process
         % In-memory size of the largest movie, if known. Otherwise it is
         % estimated from the file sizes.
         maxMovieBytes double = 0
+        % Peak number of movie-sized arrays held by a worker. Default:
+        % input and output movie, plus one for saving
+        moviesPerWorker double = 3
     end
 
     properties (SetAccess = private)
@@ -188,9 +191,8 @@ classdef BatchProcess < Process
             % call specific process FOR each file;
             nworkers = 0;
             if obj.parallelItems && ~obj.init.keep_heavy_res_in_memory
-                % input and output movie, plus one for saving
                 nworkers = memoryCappedWorkers(fullfiletol(obj.DataPath, obj.DataList), ...
-                    3, obj.maxMovieBytes, obj.maxWorkers);
+                    obj.moviesPerWorker, obj.maxMovieBytes, obj.maxWorkers);
             end
             if nworkers > 0
                 obj = obj.runItemsParallel(nworkers, doapplyresults, outpath, outpath_inits);
