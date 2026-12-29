@@ -633,7 +633,10 @@ classdef Preprocessing
             b.results = results;
             b.parallelItems = true;
             b.maxMovieBytes = obj.sj.getMaxMovieBytes;
-            b.moviesPerWorker = 8; % incl. the warp (2) and intermediate copies
+            % while retrying failed frames: raw, registered and CLAHE movies (3),
+            % raw and registered without bad periods (2), cropped registered (1),
+            % warps before and after the update (2 x 2)
+            b.moviesPerWorker = 10;
 
             % run
             b = b.applyresults(sourcepath);
