@@ -1,10 +1,14 @@
-function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared)
+function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared,estimator)
 % isPrepared : true if images and localCorr are already the output of
 %              prepareImagesForDisplay (e.g. to open several GUIs on the
 %              same images without processing them again). Default: false
+% estimator  : function handle, estimates = estimator(ROImap,cellDiameter,threshold)
+%              returning a label map of new ROIs (see estimateROIs). If
+%              provided, a button to estimate ROIs is shown. Default: []
 
     if nargin<2; error('Not enough input arguments.'); end
     if nargin<5; isPrepared = false; end
+    if nargin<6; estimator = []; end
 
     % Reformat and normalize images for visualization
     if ~isPrepared
@@ -110,6 +114,16 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared)
               'Position', [0.05, 0.955, thumbPanel_w, 0.04], ...
               'String', 'Clear all ROIs', ...
               'Callback', @(~,~) clearAllROIs(), 'KeyPressFcn', @keyPressCallback);
+
+    % Button to estimate ROIs, to be edited like the ones drawn by hand
+    estimatedLabels = []; % estimated in this window, and not deleted since
+    estimateSettings = {}; % last settings used: {cell diameter, threshold}
+    if ~isempty(estimator)
+        uicontrol('Parent', fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+                  'Position', [0.05+thumbPanel_w+0.01, 0.955, thumbPanel_w, 0.04], ...
+                  'String', 'Estimate ROIs', ...
+                  'Callback', @(~,~) runEstimation(), 'KeyPressFcn', @keyPressCallback);
+    end
 
     updateMainImage(currentImageIndex);
 
@@ -239,6 +253,7 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared)
 
             % Update ROImap with the new ROI
             ROImap(mask) = nextLabel;
+            forgetMissingEstimates();
             overlayOutdated = true;
 
             % Outline the new ROI (filled at the next image update)
@@ -276,6 +291,7 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared)
     
                 % Remove the ROI from the ROImap
                 ROImap(roiToDelete) = 0;
+                forgetMissingEstimates();
                 overlayOutdated = true;
     
                 % Update the display by redrawing the image without the
@@ -297,8 +313,63 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared)
         if ~strcmp(answer, 'Clear all'); return; end % cancelled or closed
 
         ROImap(:) = 0;
+        forgetMissingEstimates();
         overlayOutdated = true;
         updateMainImage(currentImageIndex);
+    end
+
+    % Estimate ROIs automatically. Repeating it replaces the previous
+    % estimates, but never the ROIs drawn by hand or opened with the window
+    function runEstimation()
+        isEstimate = ismember(ROImap, estimatedLabels);
+        kept = ROImap;
+        kept(isEstimate) = 0;
+
+        % propose the last settings, or the size of the ROIs already there
+        if isempty(estimateSettings)
+            labels = kept(kept > 0);
+            diameter = 12;
+            if ~isempty(labels)
+                [~,~,idx] = unique(labels);
+                diameter = max(3, round(2*sqrt(median(accumarray(idx(:),1))/pi)));
+            end
+            estimateSettings = {num2str(diameter), '1.5'};
+        end
+        answer = inputdlg({'Cell diameter [px]:', ...
+                           'Threshold (higher = fewer ROIs):'}, ...
+                          'Estimate ROIs', 1, estimateSettings);
+        if isempty(answer); return; end % cancelled
+        diameter = str2double(answer{1});
+        threshold = str2double(answer{2});
+        if ~(isreal(diameter) && isfinite(diameter) && diameter >= 3 && ...
+             isreal(threshold) && isfinite(threshold))
+            errordlg('The cell diameter must be a number >= 3, and the threshold a number.', ...
+                     'Estimate ROIs');
+            return
+        end
+        estimateSettings = answer(:)';
+
+        estimates = estimator(kept, diameter, threshold);
+        isnew = estimates > 0;
+        offset = max(kept(:));
+        ROImap = kept;
+        ROImap(isnew) = estimates(isnew) + offset;
+        estimatedLabels = unique(ROImap(isnew));
+        overlayOutdated = true;
+        fprintf('%d ROIs estimated.\n', numel(estimatedLabels));
+
+        % make sure that the result is visible
+        switch visualMode
+            case 'raw'; visualMode = 'raw_roi';
+            case 'localcorr'; visualMode = 'localcorr_roi';
+        end
+        updateMainImage(currentImageIndex);
+    end
+
+    % Labels of deleted ROIs can be used again for ROIs drawn by hand, which
+    % must not be mistaken for estimates
+    function forgetMissingEstimates()
+        estimatedLabels = intersect(estimatedLabels, ROImap(:));
     end
 
     % Bottom left corner and size of a (square) thumbnail, in the units of
