@@ -27,6 +27,7 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %   Reviewing and editing:
 %     click in the upper two plots : show that frame
 %     j / k                        : previous / next frame
+%     scroll on the frame image    : up = previous, down = next frame
 %     p / n                        : zoom to the previous / next bad period
 %     drag in the label plot       : left = bad, right (or ctrl) = good,
 %                                    shift = back to automatic
@@ -282,6 +283,7 @@ uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.01 0.005 0
     'HorizontalAlignment', 'left', 'BackgroundColor', bg, 'String', ...
     ['Label plot: left-drag = bad, right-drag = good, shift-drag = automatic   |   ' ...
      'Upper plots: click = show frame, drag = pan, scroll = zoom   |   ' ...
+     'Frame image: scroll = previous/next frame   |   ' ...
      'Keys: j/k previous/next frame, p/n previous/next bad period, b/g/a = bad/good/automatic, u = undo']);
 
 allAx = [axH axL axB];
@@ -614,6 +616,13 @@ end
     end
 
     function onScroll(~, evt)
+        % over the frame image: one frame per scroll event (down = next)
+        pa = getpixelposition(axF);
+        cp = fig.CurrentPoint;
+        if all(cp >= pa(1:2)) && all(cp <= pa(1:2) + pa(3:4))
+            showFrame(cur.frame + sign(evt.VerticalScrollCount));
+            return
+        end
         [ax, p] = axUnderPointer();
         if isempty(ax); return; end
         xl = axL.XLim;

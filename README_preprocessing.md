@@ -71,7 +71,7 @@ Without an odor log or stimulus series, the data is treated as one continuous re
 
 In the bad period GUI, the threshold gives the automatic labels; manual edits override them:
 
-- **Review:** `n` / `p` zooms to the next / previous bad period and shows its first frame next to the reference; `j` / `k` steps through frames. Click the similarity plots to show any frame (e.g. to look for missed ones).
+- **Review:** `n` / `p` zooms to the next / previous bad period and shows its first frame next to the reference; `j` / `k`, or scrolling on the frame image, steps through frames. Click the similarity plots to show any frame (e.g. to look for missed ones).
 - **Edit:** in the bottom (label) plot, left-drag marks frames bad, right-drag good, shift-drag returns them to automatic. `b` / `g` / `a` does the same for the shown frame, `u` undoes.
 - **Reopening:** saved labels come back as *pre-existing*. Click *Use pre-existing* to continue from them; otherwise saving replaces them (the old CSV is kept as `.bak.csv`).
 
