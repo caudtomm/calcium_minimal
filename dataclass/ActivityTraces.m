@@ -137,6 +137,40 @@ classdef ActivityTraces
         end
     end
 
+    methods (Static, Hidden) % not private: called on parallel workers
+        function [Fpx,intercell] = readMoviePx(moviefile, nfr_expected, roipx, intercellpx)
+            % pixel values of one movie file (see extractFpx)
+            % roipx{roi}, intercellpx : linear indices of the pixels
+            % Fpx{roi} : [t, px]; intercell.(avgF, minF, medianF) : [t, 1]
+            disp(moviefile)
+            movie = robust_io('load',moviefile,'movie').movie;
+            nfr = size(movie.stack,3);
+            if nfr ~= nfr_expected
+                error('%s has %d frames, but %d were expected from the original movie.', ...
+                    moviefile, nfr, nfr_expected)
+            end
+            stack = reshape(movie.stack,[],nfr); % [px, t]
+            clear movie
+
+            Fpx = cell(numel(roipx),1);
+            for i_roi = 1:numel(roipx)
+                thisroi = stack(roipx{i_roi},:)'; % [t, px]
+
+                % scanimage will output a -1 in rare cases of
+                % measurement error. replace those with NaNs
+                thisroi(thisroi==-1) = nan;
+                Fpx{i_roi} = thisroi;
+            end
+
+            % intercellular space pixels: summary stats only
+            thisroi = stack(intercellpx,:)'; % [t, px]
+            clear stack
+            intercell.avgF = mean(thisroi,2,'omitmissing');
+            intercell.minF = quantile(thisroi,.1,2);
+            intercell.medianF = median(thisroi,2,'omitmissing');
+        end
+    end
+
     methods (Access = private, Static)
         % single-valued number of units
         function N = extractN(subject)
@@ -291,13 +325,18 @@ classdef ActivityTraces
         
         % Function to extract raw traces, separately for each pixel, within
         % each ROI. Output Fpx is a cell array where each element is an ROI
-        % and contains an [t, px, trials] matrix of raw intensity values
+        % and contains an [t, px, trials] matrix of raw intensity values.
+        % Movies are read in parallel, one per worker, by as many workers as
+        % fit in memory (serially if there is no pool, see memoryCappedWorkers)
         function [Fpx,intercell] = extractFpx(obj, subject)
             % find movies in the current folder
             nfiles = numel(obj.file_nfr);
             movies = cell(nfiles,1);
             for i = 1:nfiles
                 movies{i} = find_daughter_file(subject.filelist(i).name,'mat');
+                if isempty(fileparts(movies{i})) % workers have their own pwd
+                    movies{i} = fullfiletol(pwd,movies{i});
+                end
             end
 
             % where the frames of each file go in the output
@@ -314,36 +353,59 @@ classdef ActivityTraces
             [intercell.avgF, intercell.minF,intercell.medianF] = ...
                 deal(nan(obj.L,1,obj.ntrials));
 
-            % load each movie and extract each ROI's pixel values
-            for i_file = 1:nfiles
-                disp(movies{i_file})
-                movie = robust_io('load',movies{i_file},'movie').movie;
-                nfr = size(movie.stack,3);
-                if nfr ~= obj.file_nfr(i_file)
-                    error('%s has %d frames, but %d were expected from the original movie.', ...
-                        movies{i_file}, nfr, obj.file_nfr(i_file))
+            % load each movie and extract each ROI's pixel values. Peak memory
+            % of a worker: the movie, its transposed intercellular pixels,
+            % the copies made by quantile / median, and the ROI pixels
+            nworkers = memoryCappedWorkers(movies, 4, subject.getMaxMovieBytes);
+            pplog('start', nfiles, 'movies');
+            if nworkers == 0
+                for i_file = 1:nfiles
+                    [px, ic] = pplog('run', @() ActivityTraces.readMoviePx( ...
+                        movies{i_file}, obj.file_nfr(i_file), roipx, intercellpx));
+                    store(i_file, px, ic);
+                    pplog('tick');
                 end
-                stack = reshape(movie.stack,[],nfr); % [px, t]
-                clear movie
-                fr = offset(i_file) + (1:nfr);
+            else
+                % parfeval rather than parfor: results are stored as they
+                % arrive, instead of holding a second copy of all of Fpx
+                pool = gcp();
+                running = parallel.FevalFuture.empty;
+                running_file = []; % file read by each running task
+                next = 1;
+                try
+                    while next <= nfiles || ~isempty(running)
+                        while next <= nfiles && numel(running) < nworkers
+                            running(end+1) = parfeval(pool, @ActivityTraces.readMoviePx, 2, ...
+                                movies{next}, obj.file_nfr(next), roipx, intercellpx); %#ok<AGROW>
+                            running_file(end+1) = next; %#ok<AGROW>
+                            next = next + 1;
+                        end
+                        [i, px, ic] = fetchNext(running);
+                        % console output of the worker (only warnings, if quiet)
+                        txt = running(i).Diary;
+                        pplog('run', @() fprintf('%s', txt));
+                        store(running_file(i), px, ic);
+                        running(i) = [];
+                        running_file(i) = [];
+                        pplog('tick');
+                    end
+                catch ME
+                    if ~isempty(running); cancel(running); end
+                    rethrow(ME);
+                end
+            end
+            pplog('done');
+
+            function store(i_file, px, ic)
+                % put the values of one movie file in the output arrays
+                fr = offset(i_file) + (1:obj.file_nfr(i_file));
                 k = rec(i_file);
-
-                for i_roi = 1:obj.Nrois
-                    thisroi = stack(roipx{i_roi},:)'; % [t, px]
-
-                    % scanimage will output a -1 in rare cases of
-                    % measurement error. replace those with NaNs
-                    thisroi(thisroi==-1) = nan;
-
-                    % store to output cell array
-                    Fpx{i_roi}(fr,:,k) = thisroi;
+                for i_roi = 1:numel(px)
+                    Fpx{i_roi}(fr,:,k) = px{i_roi};
                 end
-
-                % intercellular space pixels: store stats to output struct
-                thisroi = stack(intercellpx,:)'; % [t, px]
-                intercell.avgF(fr,:,k) = mean(thisroi,2,'omitmissing');
-                intercell.minF(fr,:,k) = quantile(thisroi,.1,2);
-                intercell.medianF(fr,:,k) = median(thisroi,2,'omitmissing');
+                intercell.avgF(fr,:,k) = ic.avgF;
+                intercell.minF(fr,:,k) = ic.minF;
+                intercell.medianF(fr,:,k) = ic.medianF;
             end
         end
 
