@@ -1,7 +1,6 @@
 # ignore temporary files
 *.swp
 *.asv
-*.xlsx
 CLAUDE.md
 settings.*
 
