@@ -13,9 +13,10 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %     top    - the frame x frame similarity matrix (block-diagonal over
 %              trials, vik colormap centred on the threshold)
 %     middle - consecutive-frame similarity (diagonal +1, blue), similarity
-%              to the reference image (orange) and the threshold (red)
+%              to the reference image (orange) and the threshold (red);
+%              'log y' switches to a logarithmic y-axis
 %     bottom - bad-frame labels: pre-existing (black, if any), automatic
-%              (grey, from the threshold) and final (red, automatic + manual
+%              (grey, from the rule below) and final (red, automatic + manual
 %              edits; blue dots where an edit changed the automatic label)
 %     right  - the selected frame, as judged by frameQC (rigidly registered),
 %              and the reference image. The grey scale is fixed within a
@@ -40,6 +41,14 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %   Automatic labeling rule: a frame is bad if its similarity to the reference image is
 %   below the threshold, or undefined (frame without data):
 %       isbadframe = ~(ref_similarity >= threshold)
+%   or if less than min_accepted_overlap of the reference is in view after the
+%   rigid registration (whatever the similarity). Then, within each trial:
+%     1. bad periods separated by fewer than inner_tolerance good frames are
+%        bridged into one;
+%     2. each period is extended by refractory_period frames at its end.
+%   Manual edits are applied last, and are neither bridged nor extended.
+%   The threshold and all three parameters can be changed in the window; the
+%   labels are updated immediately.
 %   The threshold starts at the 5% lowest reference similarity. When
 %   pre-existing bad periods exist, the threshold that best reproduces them
 %   (max. IoU, see bpi_optimalThreshold) is shown and can be applied.
@@ -57,12 +66,20 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %                 block-averaged for display only (default 2500).
 %   metric      : initially selected metric (default: first available).
 %   threshold   : initial threshold (default: 5% lowest reference similarity).
+%   inner_tolerance      : initial value; bridge gaps of fewer than this many good frames
+%                 between bad periods (default 5; 0 = no bridging).
+%   refractory_period    : initial value; frames added at the end of each bad period, after
+%                 bridging (default 2; 0 = none).
+%   min_accepted_overlap : initial minimum fraction (0-1) of the reference in
+%                 view (default 0.8; 0 = off). Frames below frameQC's
+%                 min_valid_frac (default 0.5) are always bad.
 %
 % OUTPUTS
 %   isbadframe : [N x 1] logical, final bad frames (after edits) of all concatenated
 %                trials ([] if closed without saving).
 %   selection  : the saved struct ([] if closed without saving):
 %     .metric, .threshold, .rule
+%     .inner_tolerance, .refractory_period, .min_accepted_overlap
 %     .optimal_threshold, .optimal_iou, .optimal_accuracy (NaN if no
 %      pre-existing bad periods)
 %     .iou_at_threshold, .accuracy_at_threshold
@@ -77,7 +94,7 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %         .badperiods_preexisting, .isbadframe_preexisting
 %         .badperiods_inferred ([trial start end], Movie.badperiods format),
 %         .isbadframe_inferred   (both final, i.e. including manual edits)
-%         .isbadframe_auto, .manual_edit, .frameQC_params
+%         .isbadframe_auto, .manual_edit, .reference_overlap, .frameQC_params
 %
 % See also FRAMEQC, RUNBADPERIODINFERENCE, BPI_OPTIMALTHRESHOLD.
 arguments
@@ -87,6 +104,9 @@ arguments
     opts.max_display (1,1) double {mustBeInteger, mustBePositive} = 2500
     opts.metric char = ''
     opts.threshold double = []
+    opts.inner_tolerance (1,1) double {mustBeInteger, mustBeNonnegative} = 5
+    opts.refractory_period (1,1) double {mustBeInteger, mustBeNonnegative} = 2
+    opts.min_accepted_overlap (1,1) double {mustBeInRange(opts.min_accepted_overlap, 0, 1)} = 0.8
 end
 
 files = bpi_listQCFiles(input, opts.flag);
@@ -127,7 +147,9 @@ drag = struct('mode', '', 'val', int8(0), 'f0', 1, 'moved', false, 'x0', 0, 'xl0
 cur = struct('metric', '', 's', [], 'c', [], 'th', NaN, ...
     'opt', NaN, 'optIoU', NaN, 'optAcc', NaN, ...
     'ylo', 0, 'yhi', 1, 'auto', false(N, 1), 'final', false(N, 1), ...
-    'manual', zeros(N, 1, 'int8'), 'frame', 0);
+    'manual', zeros(N, 1, 'int8'), 'frame', 0, ...
+    'eff', [], 'logy', false, 'minOv', opts.min_accepted_overlap, ...
+    'innerTol', opts.inner_tolerance, 'refrPeriod', opts.refractory_period);
 undo = {};                                    % previous states of cur.manual
 reader = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1]);
 
@@ -153,19 +175,38 @@ fig.Units = 'pixels';
 bg = fig.Color;
 
 % ---------------------------------------------------------- controls
-uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.005 0.94 0.045 0.03], ...
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.005 0.96 0.045 0.027], ...
     'String', 'metric:', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
 hMetric = uicontrol(fig, 'Style', 'popupmenu', 'Units', 'normalized', ...
-    'Position', [0.055 0.944 0.10 0.035], 'String', metrics, 'Value', mi, ...
+    'Position', [0.055 0.962 0.10 0.03], 'String', metrics, 'Value', mi, ...
     'Callback', @onMetric);
-uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.16 0.94 0.05 0.03], ...
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.16 0.96 0.05 0.027], ...
     'String', 'threshold:', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
 hSlider = uicontrol(fig, 'Style', 'slider', 'Units', 'normalized', ...
-    'Position', [0.215 0.948 0.19 0.028], 'Min', 0, 'Max', 1, 'Value', 0.5, ...
+    'Position', [0.215 0.964 0.19 0.025], 'Min', 0, 'Max', 1, 'Value', 0.5, ...
     'SliderStep', [0.002 0.02], 'Callback', @onSlider);
 addlistener(hSlider, 'ContinuousValueChange', @onSlider);
 hEdit = uicontrol(fig, 'Style', 'edit', 'Units', 'normalized', ...
-    'Position', [0.41 0.944 0.065 0.035], 'Callback', @onEdit);
+    'Position', [0.41 0.962 0.065 0.03], 'Callback', @onEdit);
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.003 0.926 0.057 0.027], ...
+    'String', 'bridge gaps <', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
+uicontrol(fig, 'Style', 'edit', 'Units', 'normalized', 'Position', [0.062 0.928 0.025 0.03], ...
+    'String', sprintf('%d', cur.innerTol), 'Callback', @(src, ~) onFramesEdit(src, 'innerTol'), ...
+    'TooltipString', 'inner_tolerance: bad periods separated by fewer than this many good frames are merged (0 = off)');
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.089 0.926 0.034 0.027], ...
+    'String', 'tail +', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
+uicontrol(fig, 'Style', 'edit', 'Units', 'normalized', 'Position', [0.125 0.928 0.025 0.03], ...
+    'String', sprintf('%d', cur.refrPeriod), 'Callback', @(src, ~) onFramesEdit(src, 'refrPeriod'), ...
+    'TooltipString', 'refractory_period: frames added at the end of each bad period, after merging (0 = off)');
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.152 0.926 0.058 0.027], ...
+    'String', 'min. overlap:', 'HorizontalAlignment', 'right', 'BackgroundColor', bg, ...
+    'TooltipString', 'Frames with less than this fraction of the reference in view (after rigid registration) are bad');
+hOvSlider = uicontrol(fig, 'Style', 'slider', 'Units', 'normalized', ...
+    'Position', [0.215 0.930 0.19 0.025], 'Min', 0, 'Max', 1, 'Value', cur.minOv, ...
+    'SliderStep', [0.01 0.05], 'Callback', @onOvSlider);
+addlistener(hOvSlider, 'ContinuousValueChange', @onOvSlider);
+hOvEdit = uicontrol(fig, 'Style', 'edit', 'Units', 'normalized', ...
+    'Position', [0.41 0.928 0.065 0.03], 'String', sprintf('%.4g', cur.minOv), 'Callback', @onOvEdit);
 hOpt = uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.48 0.957 0.30 0.028], ...
     'String', '', 'HorizontalAlignment', 'left', 'BackgroundColor', bg);
 hCur = uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.48 0.928 0.30 0.028], ...
@@ -224,6 +265,10 @@ legend(axL, [hCons hRef hTh], {'consecutive frames (diag+1)', 'vs. reference ima
     'Location', 'northeast', 'Interpreter', 'none', 'AutoUpdate', 'off');
 axL.XTickLabel = {};
 ylabel(axL, 'similarity');
+
+uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.005 0.283 0.045 0.023], ...
+    'String', 'log y', 'Value', 0, 'BackgroundColor', bg, 'Callback', @onLogY, ...
+    'TooltipString', 'Logarithmic y-axis. Values that a log axis cannot show (e.g. <= 0) are drawn at its edge');
 
 % boolean labels
 axB = axes(fig, 'Units', 'normalized', 'Position', posB);
@@ -341,8 +386,6 @@ end
         end
         cb.Label.String = m;
 
-        set(hCons, 'YData', cur.c);
-        set(hRef, 'YData', cur.s);
         yv = [cur.c; cur.s];
         yv = yv(isfinite(yv));
         if isempty(yv)
@@ -368,8 +411,21 @@ end
             set(hSlider, 'Min', smin, 'Max', smax, 'Value', (smin + smax)/2);
         end
 
+        updateRule();
+
+        if nargin < 2 || isempty(th0) || ~isfinite(th0(1))
+            th0 = lowQuantile(cur.s, 0.05);
+        end
+        setThreshold(th0(1));
+    end
+
+    function updateRule()
+        % everything that depends on the metric, minimum overlap, bridging and
+        % tail length, but not on the threshold
+        cur.eff = bpi_stickySimilarity(cur.s, D.overlap < cur.minOv, D.nfr, ...
+            cur.innerTol, cur.refrPeriod);
         if D.hasPre
-            [cur.opt, cur.optIoU, cur.optAcc] = bpi_optimalThreshold(cur.s, D.pre);
+            [cur.opt, cur.optIoU, cur.optAcc] = bpi_optimalThreshold(cur.eff, D.pre);
             hOpt.String = sprintf('optimal threshold: %.6g   (IoU %.1f%%, accuracy %.1f%%)', ...
                 cur.opt, 100*cur.optIoU, 100*cur.optAcc);
             if isfinite(cur.opt)
@@ -382,11 +438,35 @@ end
             hOpt.String = 'optimal threshold: n/a (no pre-existing bad periods)';
             hApply.Enable = 'off';
         end
+    end
 
-        if nargin < 2 || isempty(th0) || ~isfinite(th0(1))
-            th0 = lowQuantile(cur.s, 0.05);
+    function setMinOverlap(v)
+        cur.minOv = min(max(v, 0), 1);
+        hOvSlider.Value = cur.minOv;
+        hOvEdit.String = sprintf('%.4g', cur.minOv);
+        updateRule();
+        setThreshold(cur.th);
+    end
+
+    function onFramesEdit(src, field)
+        % bridging / tail length: whole number of frames >= 0
+        v = str2double(src.String);
+        if isfinite(v) && v >= 0
+            cur.(field) = round(v);
+            updateRule();
+            setThreshold(cur.th);
         end
-        setThreshold(th0(1));
+        src.String = sprintf('%d', cur.(field));
+    end
+
+    function onOvSlider(src, ~)
+        setMinOverlap(src.Value);
+    end
+
+    function onOvEdit(src, ~)
+        v = str2double(src.String);
+        if ~isfinite(v); v = cur.minOv; end
+        setMinOverlap(v);
     end
 
     function setThreshold(t)
@@ -402,15 +482,50 @@ end
         axH.CLim = [t - r, t + r];
 
         % threshold line and y-range
-        hTh.YData = [t t];
-        lo = min(cur.ylo, t); hi = max(cur.yhi, t);
-        pad = 0.05 * (hi - lo);
-        if ~(pad > 0); pad = max(abs(hi), 1) * 0.05; end
-        axL.YLim = [lo - pad, hi + pad];
-        updateStrips(stripsL, axL.YLim(1), axL.YLim(2));
+        drawSimilarity();
 
-        cur.auto = ~(cur.s >= t);
+        cur.auto = ~(cur.eff >= t);
         refreshLabels();
+    end
+
+    function drawSimilarity()
+        % similarity traces, threshold line and y-axis (linear or log)
+        t = cur.th;
+        if ~cur.logy
+            lo = min(cur.ylo, t); hi = max(cur.yhi, t);
+            pad = 0.05 * (hi - lo);
+            if ~(pad > 0); pad = max(abs(hi), 1) * 0.05; end
+            yl = [lo - pad, hi + pad];
+            set(hCons, 'YData', cur.c);
+            set(hRef, 'YData', cur.s);
+            hTh.YData = [t t];
+            axL.YScale = 'linear';
+            axL.YLim = yl;
+        else
+            % a log axis shows one sign only (negative for neg_euclidean).
+            % Values of the other sign, zeros and values > 3 decades below
+            % the maximum are drawn at the edge, so that no frame disappears
+            sgn = 1;
+            if cur.yhi <= 0; sgn = -1; end
+            u = sgn * [cur.c; cur.s; t];
+            u = u(u > 0 & isfinite(u));
+            if isempty(u); u = 1; end
+            hi = max(u);
+            lo = max(min(u), hi * 1e-3);
+            r = max((hi / lo) ^ 0.05, 1.01);
+            yl = sort(sgn * [lo / r, hi * r]);
+            hCons.YData = clipLog(cur.c, sgn, lo);
+            hRef.YData = clipLog(cur.s, sgn, lo);
+            hTh.YData = clipLog([t t], sgn, lo);
+            axL.YLim = yl;       % before YScale: valid limits for a log axis
+            axL.YScale = 'log';
+        end
+        updateStrips(stripsL, yl(1), yl(2));
+    end
+
+    function onLogY(src, ~)
+        cur.logy = logical(src.Value);
+        drawSimilarity();
     end
 
     % --------------------------------------------------- manual edits
@@ -430,8 +545,9 @@ end
             str = sprintf('%s  |  vs. pre-existing: IoU %.1f%%, accuracy %.1f%%', str, 100*iou, 100*acc);
         end
         hCur.String = str;
-        hEdits.String = sprintf('%d bad period(s)  |  manual edits: +%d / -%d bad frames', ...
-            numel(periodStarts()), nnz(changed & cur.final), nnz(changed & ~cur.final));
+        hEdits.String = sprintf('%d bad period(s)  |  manual: +%d / -%d frames  |  low overlap: %d frames', ...
+            numel(periodStarts()), nnz(changed & cur.final), nnz(changed & ~cur.final), ...
+            nnz(D.overlap < cur.minOv));
         updateFrameTitle();
     end
 
@@ -525,8 +641,9 @@ end
             lab = 'good'; col = [0 0.45 0.2];
         end
         if cur.manual(f) ~= 0; lab = [lab ' (manual)']; end
-        title(axF, sprintf('trial %d, frame %d/%d: %s, similarity %.4g', ...
-            D.trial_num(kt), f - D.offset(kt), D.nfr(kt), lab, cur.s(f)), 'Color', col);
+        title(axF, sprintf('trial %d, frame %d/%d: %s, similarity %.4g, overlap %.0f%%', ...
+            D.trial_num(kt), f - D.offset(kt), D.nfr(kt), lab, cur.s(f), ...
+            100*D.overlap(f)), 'Color', col);
     end
 
     function onKey(~, evt)
@@ -759,7 +876,12 @@ end
         res = struct();
         res.metric = m;
         res.threshold = cur.th;
-        res.rule = 'isbadframe = ~(ref_similarity >= threshold): similarity to the reference image below threshold, or undefined; then overridden where manual_edit ~= 0';
+        res.rule = ['~(ref_similarity >= threshold) | reference_overlap < min_accepted_overlap; ' ...
+            'then, per trial, gaps of < inner_tolerance frames bridged and refractory_period frames ' ...
+            'added at the end of each period; then overridden where manual_edit ~= 0'];
+        res.inner_tolerance = cur.innerTol;
+        res.refractory_period = cur.refrPeriod;
+        res.min_accepted_overlap = cur.minOv;
         res.optimal_threshold = cur.opt;
         res.optimal_iou = cur.optIoU;
         res.optimal_accuracy = cur.optAcc;
@@ -801,6 +923,7 @@ end
             t.isbadframe_inferred = cur.final(idx);
             t.isbadframe_auto = cur.auto(idx);
             t.manual_edit = cur.manual(idx);
+            t.reference_overlap = D.overlap(idx);
             t.badperiods_inferred = bpi_maskToPeriods(t.isbadframe_inferred, D.trial_num(k));
             t.frameQC_params = struct();
             if isfield(q, 'params'); t.frameQC_params = q.params; end
@@ -820,6 +943,12 @@ if isempty(v)
 else
     v = v(max(1, ceil(q * numel(v))));
 end
+end
+
+function y = clipLog(y, sgn, lo)
+% y limited to values of sign sgn and magnitude >= lo; NaN stays NaN
+ok = ~isnan(y);
+y(ok) = sgn * max(sgn * y(ok), lo);
 end
 
 function [ax, h] = makeImageAxes(fig, pos)

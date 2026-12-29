@@ -17,6 +17,9 @@ function D = bpi_loadQC(files)
 %   D.ref.(m)    [N x 1] concatenated similarity to the reference image
 %   D.consec.(m) [N x 1] concatenated consecutive similarity (diag+1),
 %                aligned to the later frame of each pair (NaN at trial starts)
+%   D.overlap    [N x 1] fraction of the reference in view after the rigid
+%                registration (bpi_referenceOverlap); 1 for files computed
+%                without it
 %   D.pre        [N x 1] concatenated pre-existing bad-frame labels
 %   D.hasPre     true if any pre-existing bad frame exists
 arguments
@@ -111,6 +114,23 @@ for k = 1:K
     end
 end
 
+% --- overlap with the reference, from the rigid shifts ---
+overlap = cell(K, 1);
+for k = 1:K
+    overlap{k} = ones(nfr(k), 1);
+    w = whos('-file', files{k});
+    if ~any(strcmp({w.name}, 'rigidreg')); continue; end
+    s = robust_io('load', files{k}, 'rigidreg');
+    % full frame size (approximate if spatial_bin does not divide it)
+    par = qcs{k}.params;
+    sz = size(qcs{k}.reference_img) * par.spatial_bin + 2 * par.border_px;
+    overlap{k} = bpi_referenceOverlap(s.rigidreg.shifts, sz(1), sz(2));
+    if numel(overlap{k}) ~= nfr(k)
+        error('bpi_loadQC:size', 'Inconsistent number of rigid shifts in %s.', files{k});
+    end
+end
+
+D.overlap = vertcat(overlap{:});
 D.files = files;
 D.qc = qcs;
 D.metrics = metrics;

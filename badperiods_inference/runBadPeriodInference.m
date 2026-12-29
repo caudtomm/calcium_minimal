@@ -61,6 +61,14 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 %                     loop runs serially.
 %   reference_img, metrics, border_px, spatial_bin, gradient_sigma,
 %   min_valid_frac  : passed to frameQC (see frameQC).
+%   inner_tolerance : bad periods separated by fewer than this many good
+%                     frames are bridged (default 5).
+%   refractory_period : frames added at the end of each bad period, after
+%                     bridging (default 2).
+%   min_accepted_overlap : frames with less than this fraction (0-1) of the
+%                     reference in view after the rigid registration are bad
+%                     (default 0.8). No effect with rigid_registration = false.
+%                     These three are initial values, adjustable in the GUI.
 %   max_display, metric, threshold : passed to badPeriodSelector.
 %
 % OUTPUTS
@@ -94,6 +102,9 @@ arguments
     opts.max_display (1,1) double {mustBeInteger, mustBePositive} = 2500
     opts.metric char = ''
     opts.threshold double = []
+    opts.inner_tolerance (1,1) double {mustBeInteger, mustBeNonnegative} = 5
+    opts.refractory_period (1,1) double {mustBeInteger, mustBeNonnegative} = 2
+    opts.min_accepted_overlap (1,1) double {mustBeInRange(opts.min_accepted_overlap, 0, 1)} = 0.8
 end
 
 if ~isfolder(datadir)
@@ -287,7 +298,9 @@ end
 % -------------------------------------------------------------- GUI
 [isbadframe, selection] = badPeriodSelector(qcfiles(usable), 'outfile', outfile, ...
     'flag', opts.flag, 'max_display', opts.max_display, ...
-    'metric', opts.metric, 'threshold', opts.threshold);
+    'metric', opts.metric, 'threshold', opts.threshold, ...
+    'inner_tolerance', opts.inner_tolerance, 'refractory_period', opts.refractory_period, ...
+    'min_accepted_overlap', opts.min_accepted_overlap);
 
 % ------------------------------------------------------------- CSV
 if opts.write_csv && ~isempty(selection)
