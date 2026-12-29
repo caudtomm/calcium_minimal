@@ -39,12 +39,12 @@ Everything lives in `<drive>/<datafolder>/<subjectID>/`:
 | `orig_trials/<subjectID>_odor.csv` and `_odor_stimtypes.csv` | Odor log and valve names (new odor system) |
 | `orig_trials/<subjectID>_<first trial#>` and `..._stimtypes.csv` | Stimulus series (legacy LabVIEW system, instead of the two above) |
 | `orig_trials/PMToff_metadata.json`, `noLight_metadata.json` | Background frames, needed for trace extraction |
-| `references/rawtrials/metadata.json` | Which frames make the reference image |
+| `references/rawtrials/metadata.json` | Which frames make the reference image (by convention I used a 101 frames snippet) |
 
 Example `metadata.json`:
 
 ```json
-{ "Name": "description", "Trial_relativenum": 35, "Frame_range": [1050, 1300] }
+{ "Name": "description", "Trial_relativenum": 10, "Frame_range": [650, 750] }
 ```
 
 `Trial_relativenum` is the position of the file in the sorted trial list, not the trial number.
@@ -76,13 +76,12 @@ Set `quiet = false` near the top for detailed output.
 The last sections combine subjects listed in `data_record` and save the result, including a backward-compatible `exp_..._iSR.mat`. Before running them:
 
 - **`cd` back to the folder with your `workflow_config.json`.** The earlier sections leave you in the subject folder.
-- **Check `tracesfolder`.** Preprocessing writes to `traces\conservative2`, but this section reads `traces\manIC_conservative`.
-- **Edit the hard-coded names** (`odorexp004_analysis`, `a.name`).
+- **Edit the hard-coded names**
 - Note that it starts with `clear all`.
 
 ## Resuming and re-running
 
 - **Resume an existing subject:** run the sections up to *startup preprocessing*, skip *create fish*, then run *load fish* and continue from the step you need.
-- **Changed the bad periods?** Delete the `.mat` files in `orig_trials`, or the old ones are reused.
+- **Changed the bad periods?** Delete the trial `.mat` files in `orig_trials`, or the old ones are reused.
 - **Re-ran registration?** Delete `pcaica.mat` and `pcaica_w.mat` in the subject folder, or the old decomposition is reused.
 - Existing output folders are overwritten.
