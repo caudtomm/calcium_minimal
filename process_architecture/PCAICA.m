@@ -83,11 +83,7 @@ classdef PCAICA < MovieProcessing
 
             % linearize frames (spatial structure is not relevant)
             [h,w,nfr] = size(movie);
-            lin_movie = zeros(h*w,nfr);
-            for i = 1:nfr
-                thisframe = movie(:,:,i);
-                lin_movie(:,i) = thisframe(:);
-            end
+            lin_movie = reshape(movie,h*w,nfr);
 
             % temporarily take out any cols (frames) which are all nan
             if isempty(idx_nanfr)
