@@ -748,6 +748,10 @@ classdef Preprocessing
             op.mode = 'nooffset';
             op.subtract_from_inputdata = true;
 
+            % free the full subsampled movie and PCA results: the number of
+            % parallel workers below depends on the available memory
+            clear movie decomposition pcaica_w
+
             % single file run (test)
             %filename = 'OFreg_stacks_clahe2raw/TC_241213_TC0003_241209beh1B2_sxpDp_odorexp004_RPB3144501500AG_00002_00001.mat';
             %reconstructedIC = ComponentReconstruction(op,filename).run().data_processed;
@@ -755,6 +759,10 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(ComponentReconstruction(op));
             b.init.description = "Subtract top bias-scored IC from fully registered trials";
+            b.parallelItems = true;
+            b.maxMovieBytes = obj.sj.getMaxMovieBytes;
+            % input movie, linearized input, reconstruction, temporary copy
+            b.moviesPerWorker = 4;
             b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order (not e.g. the last batch run result MAT)
             b = b.setDataPath(datapath);            
             

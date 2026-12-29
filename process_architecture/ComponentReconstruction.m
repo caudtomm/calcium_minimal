@@ -53,14 +53,18 @@ classdef ComponentReconstruction < MovieProcessing
                     error('specified reconstruction mode unknown.')
             end
 
+            clear inputdata % movie-sized, not needed any more
+
             % check how to properly deal with idx_nanfr
 
             % recontruct full movie
             movie_fullyrc = PCAICA.addnanpxsbackin(reconstructed, idx_nanpx);
+            clear reconstructed
             movie_fullyrc = reshape(movie_fullyrc,obj.data_raw.h,obj.data_raw.w,[]);
 
             % add badperiods back in
             outputdata.stack = movie_fullyrc;
+            clear movie_fullyrc
             outputdata = BasicMovieProcessor('add_badperiods_as_nans',outputdata).run().data_processed;
 
             % get some space back for subtration, but also you don't wanna
