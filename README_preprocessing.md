@@ -6,7 +6,7 @@ Takes one subject (fish) from raw ScanImage TIFFs to quality-checked calcium tra
 
 ## 1. Setup
 
-- Add the codebase, including subfolders, to the MATLAB path.
+- Add the codebase to the MATLAB path.
 - Copy `workflow_config.example.json` to `workflow_config.json` in the folder you start MATLAB from, and edit it:
 
 ```json
@@ -25,9 +25,9 @@ Takes one subject (fish) from raw ScanImage TIFFs to quality-checked calcium tra
 }
 ```
 
-Backslashes must be doubled. `odordelay` is the odor delay to the nostril, in seconds. (The example file has a trailing comma after `data_record`; remove it, as it is not valid JSON.)
+Backslashes must be doubled. `odordelay` is the odor delay from valve switch to the nostril, in seconds.
 
-Registration (`opticflowHisteq2Raw`) is meant to run on Windows with plenty of RAM (128 GB is optimal).
+Registration (`opticflowHisteq2Raw`) is meant to run on Windows with plenty of RAM (128 GB is optimal). - there is a more recent linux-capable version of the OF-Reg repo, but I have not embedded it yet. This is low hanging fruit for HPC at a highly time consuming stage of preprocessing.
 
 ## 2. Input files
 
