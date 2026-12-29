@@ -187,6 +187,46 @@ classdef Experiment
 
             disp('')
             disp('')
+
+            obj.getSessionTab(true);
+        end
+
+        function tab = getSessionTab(obj, verbose)
+            % One row per loaded traces: subject name, group (as in
+            % subjectTab), session type (see ActivityTraces.getSessionType),
+            % number of trials (dim 3 of the traces) and of stimulations,
+            % duration of the longest trial [s].
+            % All sessions of a group are expected to be of the same type:
+            % warns otherwise.
+            arguments
+                obj
+                verbose logical = false % display the table
+            end
+
+            n = numel(obj.traces);
+            [name, group, session_type] = deal(strings(n,1));
+            [ntrials, nstim, duration_s] = deal(nan(n,1));
+            hasgroups = ismember('group', obj.subjectTab.Properties.VariableNames);
+            for i = 1:n
+                tr = obj.traces{i};
+                name(i) = tr.subject_locations.subject_ID;
+                group(i) = string(tr.subject_group);
+                row = find(strcmp(obj.subjectTab.name, name(i)), 1);
+                if hasgroups && ~isempty(row); group(i) = string(obj.subjectTab.group(row)); end
+                session_type(i) = tr.getSessionType;
+                ntrials(i) = tr.ntrials;
+                nstim(i) = height(tr.getStimEvents);
+                duration_s(i) = tr.T;
+            end
+            tab = table(name, group, session_type, ntrials, nstim, duration_s);
+            if verbose; disp(tab); end
+
+            for g = unique(group)'
+                types = unique(session_type(group==g));
+                if numel(types) > 1
+                    warning('Group "%s" mixes different session types: %s.', g, strjoin(types,', '))
+                end
+            end
         end
         
         function obj = processSubjects(obj,process_name,docheckifdone)

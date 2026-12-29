@@ -806,11 +806,15 @@ classdef Preprocessing
             obj.sj.save2mat(obj.autosave, false) % uncompressed: faster
         end
 
-        function obj = extractCalciumTraces(obj, outfolder, do_save)    
+        function obj = extractCalciumTraces(obj, outfolder, do_save, F0_window)
+            % F0_window: only for continuous acquisitions, length [s] of the
+            % sliding window for F0 (Inf: whole recording). Default: see
+            % ActivityTraces. F0 is always computed per trial otherwise.
             arguments
                 obj 
                 outfolder char = pwd
                 do_save logical = true
+                F0_window double {mustBeScalarOrEmpty, mustBePositive} = []
             end
             obj.stage('Extract calcium traces');
             loc = obj.sj.locations;
@@ -820,6 +824,7 @@ classdef Preprocessing
             obj.sj.ROImap = obj.pruneROIs(obj.sj.ROImap);
             
             obj.sj = obj.sj.defineTraces; 
+            if ~isempty(F0_window); obj.sj.traces.F0_window = F0_window; end
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             
             defaultrefmovieforbackground = 'TC_240218_TC0028_240213beh1b2_sxpDp_odorexp004_RPB3144501500AG_00035_00001.tif';

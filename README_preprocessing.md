@@ -101,6 +101,21 @@ If something needs fixing:
 
 *Create fish* leaves MATLAB in `trials/`. `cd` back to the subject folder before running *load fish*, or `fish1.mat` is not found.
 
+### Traces of different session types
+
+Trials are handled according to how the session was recorded (detected in *create fish*):
+
+| Session type | Trace arrays | `stim_series` frames | F0 |
+| --- | --- | --- | --- |
+| `trials`: independently triggered | `[t, roi, trial]`, shorter trials padded with NaNs | relative to each trial | per trial |
+| `continuous`: one recording with stimulations | `[t, roi]`, all chunks joined (`ntrials` = 1) | absolute | sliding window |
+| `idle`: one recording, no stimulation | `[t, roi]`, all chunks joined (`ntrials` = 1) | (no rows) | sliding window |
+
+- **F0 window:** F0 is the 10th percentile of F. In continuous recordings it is computed in a 180 s sliding window; change it with `p.extractCalciumTraces(tracesfolder, true, <seconds>)` (`Inf`: whole recording). Activity that is sustained for longer than the window is partly removed.
+- **Traces around stimuli:** `[M, t, events] = traces.getEventTraces([-4 30])` returns `[t, roi, event]` for any session type, with the stimulus of each event in `events`.
+- **Groups:** give each session type its own group in the data record. Loading traces into an `Experiment` lists the session types (`getSessionTab`) and warns about mixed groups.
+- The backward-compatible `exp_..._iSR.mat` only supports `trials` sessions.
+
 ### Console output
 
 Set `quiet = false` near the top for detailed output.

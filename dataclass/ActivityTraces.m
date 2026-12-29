@@ -1,4 +1,15 @@
 classdef ActivityTraces
+    % Calcium traces of one Subject.
+    %
+    % In all trace arrays [t, roi, trial], dim 3 is one independently
+    % triggered recording (see recordingLayout):
+    %   acquisition_mode 'trials'     : one movie file each. stim_series row i
+    %                belongs to trial i, frames relative to the trial start.
+    %                Shorter trials are padded with NaNs.
+    %   acquisition_mode 'continuous' : the whole session is a single "trial"
+    %                (ntrials = 1, L = all recorded frames). Stimulations, if
+    %                any, are the rows of stim_series, in absolute frames.
+    % getStimEvents and getEventTraces hide this difference.
     properties% (SetAccess = private)
         PMToff Movie % typically a Snippet
         noLight Movie % typically a Snippet
@@ -9,10 +20,13 @@ classdef ActivityTraces
         background_IDs double
 
 
-        ntrials double = 0
+        acquisition_mode char = 'trials' % see above
+        file_nfr double = [] % number of frames of each movie file
+
+        ntrials double = 0 % size of dim 3 of the traces (1 if 'continuous')
         t double = []
         T double = 0
-        L double = 0 % single-valued trial duration [frames] (from subject)
+        L double = 0 % size of dim 1 of the traces [frames]: duration of the longest trial
         framerate double = 0
 
         % inherited from Subject
@@ -20,11 +34,17 @@ classdef ActivityTraces
         odor_delay double {mustBeNonnegative}
         stim_series table
         badtrials double = []
-        badperiods    
+        badperiods % [trial, start, end], 'trial' being the index in dim 3
         anatomy double  
         anat_regions
     end
     properties  
+        % 'continuous' acquisitions only: length [s] of the sliding window in
+        % which F0 is computed, and of the blocks in which bad units are
+        % detected. Inf: whole recording. (In mode 'trials', both are always
+        % done per trial.)
+        F0_window (1,1) double {mustBePositive} = 180
+
         % so called 'derivative properties', because they are derived from everything else
         techBase double = 0
         techNoise double = 0 % single-valued technical noise (variance of PMToff)
@@ -34,7 +54,7 @@ classdef ActivityTraces
         dFnoise double % calculated on demand, using Peter Rupprecht's method [obj.N,1]
         
         Fnoise double % fluorescence noise for each ROI [t, roi, trial]
-        F0 double % F0 for each ROI, per trial [roi, trial]
+        F0 double % F0 for each ROI: [1, roi, trial], or [t, roi] if 'continuous'
         Fpx cell % each {roi} is a [t, px, trials] matrix of raw intensity values
         F double % average F per cell [t, roi, trials] (techBase removed)
         background_avgF double % avg F of the background ROIs [t,1,trial]
@@ -128,7 +148,7 @@ classdef ActivityTraces
         % define t [seconds] : 1d array, numel = frames
         function t = extractt(obj,subject)
             fs = subject.framerate;
-            t = 0 : 1/fs : obj.L/fs-1/fs;
+            t = (0:obj.L-1)/fs; % exactly L elements, also for long recordings
         end
 
         % single-valued trial duration [s]
@@ -189,7 +209,7 @@ classdef ActivityTraces
             % BGavgF = quantile(traces - obj.techBase,.1,2);
         end
 
-        % F0 for each ROI, per trial [t, roi, trial]
+        % F0 for each ROI: [1, roi, trial], or [t, roi] if 'continuous'
         % That's in principle: in practice, we check for large good-periods
         % and assume there might be changes in the overall
         % intensity of the image across those (as these might be across trials).
@@ -227,7 +247,13 @@ classdef ActivityTraces
 
             % compute (lowest 10th percentile of each ROI's per trial)
             % F0 = squeeze(quantile(obj.F - obj.background_avgF,.1,1)); % [roi, trials]
-            F0 = squeeze(quantile(obj.F,.1,1)); % [roi, trials]
+            if strcmp(obj.acquisition_mode,'continuous')
+                % same, in a sliding window: follows slow drifts (e.g.
+                % bleaching), as the F0 per trial does
+                F0 = slidingQuantile(obj.F,.1,obj.F0_window*obj.framerate); % [t, roi]
+            else
+                F0 = quantile(obj.F,.1,1); % [1, roi, trials]
+            end
         end
         
         % fluorescence noise for each ROI [t, roi, trial]
@@ -268,57 +294,56 @@ classdef ActivityTraces
         % and contains an [t, px, trials] matrix of raw intensity values
         function [Fpx,intercell] = extractFpx(obj, subject)
             % find movies in the current folder
-            movies = cell(obj.ntrials,1);
-            for i = 1:obj.ntrials
+            nfiles = numel(obj.file_nfr);
+            movies = cell(nfiles,1);
+            for i = 1:nfiles
                 movies{i} = find_daughter_file(subject.filelist(i).name,'mat');
             end
 
+            % where the frames of each file go in the output
+            [~,~,rec,offset] = recordingLayout(obj.acquisition_mode, obj.file_nfr);
+
+            % find the pixels of each ROI (exclude 0 = background)
+            rois = unique(obj.ROImap); rois(rois==0) = [];
+            roipx = arrayfun(@(r) find(obj.ROImap==r), rois, 'UniformOutput', false);
+            intercellpx = find(obj.ROImap==0);
+
             % initialize outputs
-            Fpx = cell(obj.Nrois,1);
+            Fpx = cellfun(@(px) nan(obj.L, numel(px), obj.ntrials), roipx(:), ...
+                'UniformOutput', false);
             [intercell.avgF, intercell.minF,intercell.medianF] = ...
                 deal(nan(obj.L,1,obj.ntrials));
 
-            % find ROI indices (exclude 0 = background)
-            rois = unique(obj.ROImap); rois(rois==0) = [];
-
             % load each movie and extract each ROI's pixel values
-            for i_trial = 1:obj.ntrials
-                disp(movies{i_trial})
-                movie = robust_io('load',movies{i_trial},'movie').movie;
+            for i_file = 1:nfiles
+                disp(movies{i_file})
+                movie = robust_io('load',movies{i_file},'movie').movie;
+                nfr = size(movie.stack,3);
+                if nfr ~= obj.file_nfr(i_file)
+                    error('%s has %d frames, but %d were expected from the original movie.', ...
+                        movies{i_file}, nfr, obj.file_nfr(i_file))
+                end
+                stack = reshape(movie.stack,[],nfr); % [px, t]
+                clear movie
+                fr = offset(i_file) + (1:nfr);
+                k = rec(i_file);
+
                 for i_roi = 1:obj.Nrois
-                    % isolate ROI in the current trial
-                    mask = obj.ROImap == rois(i_roi);
-                    mask = repmat(mask,1,1,movie.nfr);
-                    thisroi = movie.stack(mask);
-                    npx = numel(thisroi)/movie.nfr;
-                    thisroi = reshape(thisroi,npx,movie.nfr)'; % output [t, px]
+                    thisroi = stack(roipx{i_roi},:)'; % [t, px]
 
                     % scanimage will output a -1 in rare cases of
                     % measurement error. replace those with NaNs
                     thisroi(thisroi==-1) = nan;
 
-                    % initialize the Fpx output for this ROI, according
-                    % to the number of pixels it contains
-                    if i_trial == 1
-                        Fpx{i_roi} = nan(obj.L, npx, obj.ntrials); % obj.L and movie.nfr should be identical!
-                    end
-
                     % store to output cell array
-                    Fpx{i_roi}(:,:,i_trial) = thisroi;
+                    Fpx{i_roi}(fr,:,k) = thisroi;
                 end
 
-                % find intercellular space pixels
-                mask = obj.ROImap == 0;
-                mask = repmat(mask,1,1,movie.nfr);
-                thisroi = movie.stack(mask);
-                npx = numel(thisroi)/movie.nfr;
-                thisroi = reshape(thisroi,npx,movie.nfr)'; % output [t, px]
-
-                % store stats to output struct
-                intercell.avgF(:,:,i_trial) = mean(thisroi,2,'omitmissing');
-                intercell.minF(:,:,i_trial) = quantile(thisroi,.1,2);
-                intercell.medianF(:,:,i_trial) = median(thisroi,2,'omitmissing');
-                
+                % intercellular space pixels: store stats to output struct
+                thisroi = stack(intercellpx,:)'; % [t, px]
+                intercell.avgF(fr,:,k) = mean(thisroi,2,'omitmissing');
+                intercell.minF(fr,:,k) = quantile(thisroi,.1,2);
+                intercell.medianF(fr,:,k) = median(thisroi,2,'omitmissing');
             end
         end
 
@@ -345,9 +370,8 @@ classdef ActivityTraces
 
         % dF/F0 per cell [t, roi, trials]
         function dFoverF = definedFoverF(obj)
-            % prepare F0 matrix for algebra
-            F0rep = shiftdim(obj.F0,-1); % [1,roi,trials]
-            F0rep = repmat(F0rep,[obj.L,1,1]);
+            % F0 expands along time, if it has only one value per trial
+            F0rep = obj.F0;
 
             % prepare background_avgF matrix for algebra
 
@@ -385,14 +409,23 @@ classdef ActivityTraces
             obj.subject_group = subject.group;
             obj.framerate = subject.framerate;
             obj.N = obj.extractN(subject);
-            obj.L = subject.getNFrames;
+            obj.acquisition_mode = subject.acquisition_mode;
+            obj.file_nfr = subject.getNFramesPerFile;
+            [obj.L, obj.ntrials, rec, offset] = ...
+                recordingLayout(obj.acquisition_mode, obj.file_nfr);
             obj.T = obj.extractT(subject);
             obj.t = obj.extractt(subject);
-            obj.ntrials = subject.getNTrials;
             obj.odor_delay = subject.odor_delay;
             obj.stim_series = subject.stim_series;
             obj.badtrials = subject.badtrials;
-            obj.badperiods = subject.badperiods;   
+            obj.badperiods = subject.badperiods; % [file, start, end], frames of each file
+            if ~isempty(obj.badperiods)
+                % ignore entries of files that do not exist
+                obj.badperiods(~ismember(obj.badperiods(:,1), 1:numel(rec)),:) = [];
+                i_file = obj.badperiods(:,1);
+                obj.badperiods(:,1) = rec(i_file);
+                obj.badperiods(:,2:3) = obj.badperiods(:,2:3) + offset(i_file);
+            end
             obj.anatomy = subject.reference_img;
             obj.anat_regions = subject.anat_regions;
 
@@ -519,8 +552,9 @@ classdef ActivityTraces
             maxval = min([20, quantile(obj.dFoverF(:),.999)]);
 
             IDX = [];
-            for i = 1:obj.ntrials % necessary because 'find' will only give the column number with 2D matrix inputs
-                thistrial = obj.dFoverF(:,:,i);
+            [blocks, block_trial] = obj.getQCBlocks();
+            for i = 1:numel(blocks) % necessary because 'find' will only give the column number with 2D matrix inputs
+                thistrial = obj.dFoverF(blocks{i},:,block_trial(i));
                 [~,idx] = find(thistrial > maxval | thistrial < minval);
                 [idx_actuallybad,~] = findActualBaddies();
                 IDX = [IDX;idx_actuallybad];
@@ -537,7 +571,7 @@ classdef ActivityTraces
                     thistrial(thistrial < minval) = minval;
 
                     % store to output
-                    newdFoverF(:,:,i) = thistrial;
+                    newdFoverF(blocks{i},:,block_trial(i)) = thistrial;
                 end
 
             end
@@ -559,7 +593,7 @@ classdef ActivityTraces
 
 
             function [idx_actuallybad,idx_isolatedBadValues] = findActualBaddies()
-                th = .1; % percentage threshold of bad values in a trial, required to label the unit as 'bad'
+                th = .1; % percentage threshold of bad values in a trial (or block), required to label the unit as 'bad'
 
                 idx_actuallybad = [];
                 idx_isolatedBadValues = [];
@@ -567,7 +601,7 @@ classdef ActivityTraces
                 rois = unique(idx);
 
                 for i_roi = 1:numel(rois)
-                    portion_badvals = sum(idx==rois(i_roi))/obj.L;
+                    portion_badvals = sum(idx==rois(i_roi))/numel(blocks{i});
 
                     if portion_badvals > th
                         idx_actuallybad = [idx_actuallybad; rois(i_roi)];
@@ -577,6 +611,23 @@ classdef ActivityTraces
                 end
 
             end
+        end
+
+        % Stretches of data in which units are evaluated separately: trials,
+        % or blocks of about F0_window if 'continuous'.
+        % blocks{i}: frames; trial(i): index in dim 3
+        function [blocks, trial] = getQCBlocks(obj)
+            if ~strcmp(obj.acquisition_mode,'continuous')
+                trial = (1:obj.ntrials)';
+                nfr = obj.file_nfr(:);
+                if isempty(nfr); nfr = repmat(obj.L,obj.ntrials,1); end % saved by an older version
+                blocks = arrayfun(@(n) 1:n, nfr, 'UniformOutput', false);
+                return
+            end
+            nblocks = max(1, round(obj.L/(obj.F0_window*obj.framerate)));
+            edges = round(linspace(0, obj.L, nblocks+1));
+            blocks = arrayfun(@(a,b) a+1:b, edges(1:end-1), edges(2:end), 'UniformOutput', false)';
+            trial = ones(nblocks,1);
         end
 
         function series = convert2Series(obj, subject)
@@ -692,8 +743,78 @@ classdef ActivityTraces
             bad_unit_labs = idx_toshow(unique(to_del));
         end
 
+        % badtrials: trials, or rows of stim_series if 'continuous'
         function obj = elimBadTrials(obj)
-            obj.dFoverF(:,:,obj.badtrials) = nan;
+            if ~strcmp(obj.acquisition_mode,'continuous')
+                obj.dFoverF(:,:,obj.badtrials) = nan;
+                return
+            end
+            if any(obj.badtrials > height(obj.stim_series))
+                error('This continuous acquisition has only %d (virtual) trials.', height(obj.stim_series))
+            end
+            for i = obj.badtrials(:)'
+                fr = max(1,obj.stim_series.trial_start(i)) : min(obj.L,obj.stim_series.trial_end(i));
+                obj.dFoverF(fr,:,:) = nan;
+            end
+        end
+
+        % 'trials'     : independently triggered trials
+        % 'continuous' : continuous recording with stimulations
+        % 'idle'       : continuous recording without any stimulation
+        function type = getSessionType(obj)
+            type = obj.acquisition_mode;
+            if strcmp(type,'continuous') && height(obj.stim_series) == 0
+                type = 'idle';
+            end
+        end
+
+        % Stimulations as one table, for any session type (no rows if idle):
+        %   row          : row of stim_series
+        %   trial        : index in dim 3 of the traces
+        %   frame_onset, frame_offset : frames in dim 1 of the traces, at the
+        %                  nostril (odor_delay included). Offset is NaN if it
+        %                  was not logged.
+        %   stimulus     : stimulus name
+        function events = getStimEvents(obj)
+            row = (1:height(obj.stim_series))';
+            if strcmp(obj.acquisition_mode,'continuous')
+                trial = ones(size(row));
+            else
+                row = row(row <= obj.ntrials); % more trials may be logged than recorded
+                trial = row;
+            end
+            delay = obj.odor_delay; if isempty(delay); delay = 0; end
+            delay = round(delay*obj.framerate);
+            frame_onset = obj.stim_series.frame_onset(row) + delay;
+            frame_offset = obj.stim_series.frame_offset(row) + delay;
+            stimulus = obj.stim_series.stimulus(row);
+
+            events = table(row, trial, frame_onset, frame_offset, stimulus);
+            % no odor valve opened, or stopped recording before it did
+            events = events(events.frame_onset <= obj.L, :);
+        end
+
+        % Traces around each stimulation [t, roi, event], for any session
+        % type. ps_lim: [start, end] relative to the stimulus onset [s].
+        % Frames that were not recorded are NaN. The window may reach into
+        % the neighbouring stimulations, if inter-stimulus intervals are short.
+        % t: time from onset [s]; events: see getStimEvents (one row per event)
+        function [M, t, events] = getEventTraces(obj, ps_lim, tracename)
+            arguments
+                obj
+                ps_lim (1,2) double = [-4, 30]
+                tracename char = 'dFoverF_good'
+            end
+            traces = obj.(tracename);
+            events = obj.getStimEvents();
+            rel = round(ps_lim(1)*obj.framerate) : round(ps_lim(2)*obj.framerate);
+            t = rel/obj.framerate;
+            M = nan(numel(rel), size(traces,2), height(events));
+            for i = 1:height(events)
+                fr = events.frame_onset(i) + rel;
+                ok = fr >= 1 & fr <= size(traces,1);
+                M(ok,:,i) = traces(fr(ok),:,events.trial(i));
+            end
         end
 
         % Setter for read-only property 'PMToff' (type Movie)
