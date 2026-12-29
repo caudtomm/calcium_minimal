@@ -1,10 +1,16 @@
-function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
+function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared)
+% isPrepared : true if images and localCorr are already the output of
+%              prepareImagesForDisplay (e.g. to open several GUIs on the
+%              same images without processing them again). Default: false
 
     if nargin<2; error('Not enough input arguments.'); end
+    if nargin<5; isPrepared = false; end
 
-    % Reformat images if necessary
-    if isnumeric(images); images = format2cell(images); end
-    if isnumeric(localCorr); localCorr = format2cell(localCorr); end
+    % Reformat and normalize images for visualization
+    if ~isPrepared
+        images = prepareImagesForDisplay(images);
+        localCorr = prepareImagesForDisplay(localCorr);
+    end
 
     % set default GUI title
     if ~exist("GUItitle",'var') || isempty(GUItitle)
@@ -18,10 +24,6 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
         ROImap = zeros(size(images{1}, 1), size(images{1}, 2));
     end
     
-
-    % Normalize images for visualization
-    images = normalizeImages(images);
-    localCorr = normalizeImages(localCorr);
 
     %% Generate GUI
 
@@ -38,14 +40,28 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
     axMain = axes('Parent', fig, 'Units', 'normalized', ...
                   'Position', [0.2, 0.05, 0.75, 0.9]);
 
-    % Initialize the main image
+    % Initialize the main image. The graphics objects created here are
+    % reused for the whole session: callbacks only update their data
+    % (stacking new images in the axes makes each redraw slower)
     currentImageIndex = 1;
-    hMainImage = imshow(images{currentImageIndex}, 'DisplayRange', [0 1], 'Parent', axMain);
+    hMainImage = imshow(images{currentImageIndex}, 'DisplayRange', [0 255], ...
+                        'Parent', axMain, 'Colormap', gray(256));
     axis(axMain,'square')
     hold(axMain, 'on'); % Allow overlaying drawings
-    fullXLim = get(axMain, 'XLim'); originalXLim = fullXLim;
-    fullYLim = get(axMain, 'YLim'); originalYLim = fullYLim;
+    fullXLim = get(axMain, 'XLim');
+    fullYLim = get(axMain, 'YLim');
+    axis(axMain, [fullXLim, fullYLim]); % fixed limits
     visualMode = 'raw_roi';
+    isParula = false; % current colormap of the main axes
+
+    % ROI overlay: uniform green, only visible (AlphaData) on the ROIs
+    green = zeros([size(ROImap), 3], 'uint8');
+    green(:,:,2) = 255;
+    hOverlay = image('Parent', axMain, 'CData', green, ...
+                     'AlphaData', zeros(size(ROImap)), ...
+                     'HitTest', 'off', 'PickableParts', 'none');
+    overlayOutdated = true; % ROImap changed since the last overlay update
+    newOutlines = gobjects(0); % outlines of ROIs drawn since the last update
 
 
     % Panel for thumbnails
@@ -56,103 +72,77 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
     thumbPfactor = thumbPanel_w/thumbPanel_h;
     szfactor = thumbPfactor/fig_szfactor;
 
-    % Create thumbnails in the panel
-    thumbAxes = gobjects(1, numImages);
-    thumbImages = gobjects(1, numImages);
-    thumbRects = gobjects(1, numImages); % Array to hold rectangles for highlighting
+    % Create thumbnails in the panel: all in one axes, in normalized panel
+    % units, so that scrolling only requires to change its limits
     thumbSize = .85; % Size of each thumbnail
     initialOffset = .05; % Initial offset for scrolling
     offset = initialOffset;
+    thumbAx = axes('Parent', thumbPanel, 'Units', 'normalized', ...
+                   'Position', [0 0 1 1], 'Visible', 'off', ...
+                   'XLim', [0 1], 'YLim', [0 1] - offset, 'YDir', 'normal', ...
+                   'CLim', [0 255], 'Colormap', gray(256), 'NextPlot', 'add');
+    disableDefaultInteractivity(thumbAx);
+    thumbAx.Toolbar = [];
+    thumbImages = gobjects(1, numImages);
+    thumbTexts = gobjects(1, numImages);
+    maxThumbPx = 256; % larger images are subsampled
     for i = 1:numImages
-        thumbAxes(i) = axes('Parent', thumbPanel, 'Units', 'normalized', ...
-                            'Position', [0.05, thumbPfactor*(i-1) + offset, thumbSize, thumbSize*thumbPfactor], ...
-                            'ButtonDownFcn', @(~,~) updateMainImage(i));
-        thumbImages(i) = imshow(images{i}, 'DisplayRange', [0 1], 'Parent', thumbAxes(i));
-        set(thumbImages(i), 'ButtonDownFcn', @(~,~) updateMainImage(i));
-        axis square
+        step = max(1, floor(max(size(images{i}))/maxThumbPx));
+        thumbImages(i) = image('Parent', thumbAx, ...
+                               'CData', images{i}(1:step:end,1:step:end), ...
+                               'CDataMapping', 'scaled', ...
+                               'ButtonDownFcn', @(~,~) updateMainImage(i));
 
         % Overlay the index number on the thumbnail
-        [thumbHeight,thumbWidth] = size(thumbImages(i).CData);
-        ht = text(thumbAxes(i), thumbWidth/2, thumbHeight/2, num2str(i), 'Color', 'yellow', ...
-             'FontSize', 14, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
-
-        % Create a rectangle around each thumbnail (initially invisible)
-        thumbRects(i) = rectangle(thumbAxes(i), 'Position', [0, 0, 1, 1], ...
-                                  'EdgeColor', 'none', 'FaceColor', 'none', 'LineWidth', 20);
+        thumbTexts(i) = text(thumbAx, 0, 0, num2str(i), 'Color', 'yellow', ...
+             'FontSize', 14, 'FontWeight', 'bold', 'HorizontalAlignment', 'center', ...
+             'Clipping', 'on', 'HitTest', 'off', 'PickableParts', 'none');
     end
-    highlightThumbnail(currentImageIndex);
+    % Frame around the selected thumbnail
+    thumbRect = rectangle(thumbAx, 'EdgeColor', 'red', 'LineWidth', 3, ...
+                          'HitTest', 'off', 'PickableParts', 'none');
+    layoutThumbs();
+    set(thumbPanel, 'SizeChangedFcn', @(~,~) layoutThumbs());
 
     updateMainImage(currentImageIndex);
-
-    freehandROI = [];    % Handle for the freehand drawing
 
     % Pause the execution until the GUI is closed
     waitfor(fig);
 
     %% functions and callbacks
 
-    % reformat double array input to cell array (numel = n images)
-    function outcell = format2cell(indouble)
-        indouble(indouble==-1)=nan;
-        outcell = {};
-        for i_im = 1:size(indouble,3)
-            outcell{end+1} = indouble(:,:,i_im);
-        end
-    end
-
-    % normalize images for visualization
-    function outcell = normalizeImages(incell)
-        outcell = cell(size(incell));
-        for i_im = 1:numel(incell)
-            thisim = incell{i_im};
-            
-            % equalize histogram
-            thisim = adapthisteq(mat2gray(thisim));
-            
-            % normalize
-            normfactor = quantile(thisim(:),.99);
-            minval = nanmin(thisim,[],'all');
-            thisim = (thisim - minval) ./ normfactor;
-            
-            outcell{i_im} = thisim;
-        end
-    end
-
     % Callback to update the main image when a thumbnail is clicked
     function updateMainImage(index)
         currentImageIndex = index;
+        showROIs = false;
 
         switch visualMode
-            case 'raw'
-                hMainImage = imshow(images{currentImageIndex}, ...
-                    'DisplayRange', [0 1], 'Parent', axMain, 'Colormap', gray);
-                hold(axMain, 'on'); % Ensure drawings are preserved
-            case 'raw_roi'
-                hMainImage = imshow(images{currentImageIndex}, ...
-                    'DisplayRange', [0 1], 'Parent', axMain, 'Colormap', gray);
-                hold(axMain, 'on'); % Ensure drawings are preserved
-                overlayROIs();
-            case 'localcorr'
-                hMainImage = imshow(localCorr{currentImageIndex}, ...
-                    'DisplayRange', [0 1], 'Parent', axMain, 'Colormap', gray);
-                hold(axMain, 'on'); % Ensure drawings are preserved
-            case 'localcorr_roi'
-                hMainImage = imshow(localCorr{currentImageIndex}, ...
-                    'DisplayRange', [0 1], 'Parent', axMain, 'Colormap', gray);
-                hold(axMain, 'on'); % Ensure drawings are preserved
-                overlayROIs();
+            case {'raw','raw_roi'}
+                cdata = images{currentImageIndex};
+                showROIs = strcmp(visualMode,'raw_roi');
+            case {'localcorr','localcorr_roi'}
+                cdata = localCorr{currentImageIndex};
+                showROIs = strcmp(visualMode,'localcorr_roi');
             case 'roimap'
-                hMainImage = imshow(ROImap/max(ROImap,[],'all'), ...
-                    'Parent', axMain, 'Colormap', parula);
-                hold(axMain, 'on'); % Ensure drawings are preserved
+                cdata = uint8(floor(ROImap/max(ROImap,[],'all')*256));
         end
-        axis(axMain,'square')
-        highlightThumbnail(currentImageIndex);
-        
+        set(hMainImage, 'CData', cdata);
 
-        % Store the new original axis limits for the new image
-        originalXLim = get(axMain, 'XLim');
-        originalYLim = get(axMain, 'YLim');
+        if isParula ~= strcmp(visualMode,'roimap')
+            isParula = ~isParula;
+            if isParula; colormap(axMain, parula(256));
+            else; colormap(axMain, gray(256)); end
+        end
+
+        % ROIs
+        delete(newOutlines); newOutlines = gobjects(0);
+        if showROIs && overlayOutdated
+            set(hOverlay, 'AlphaData', 0.4 * double(ROImap > 0));
+            overlayOutdated = false;
+        end
+        set(hOverlay, 'Visible', showROIs);
+
+        highlightThumbnail(currentImageIndex);
     end
 
     % Function to handle mouse scroll
@@ -230,19 +220,25 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
         if ~isempty(freehandROI) && isvalid(freehandROI)
             % Get the mask of the drawn ROI
             mask = createMask(freehandROI, hMainImage);
+            outline = freehandROI.Position;
+
+            % Delete the freehand ROI object
+            delete(freehandROI);
+
+            if ~any(mask,'all'); return; end % e.g. click without dragging
 
             % Find the next positive integer not used in ROImap
             nextLabel = max(ROImap(:)) + 1;
 
             % Update ROImap with the new ROI
             ROImap(mask) = nextLabel;
+            overlayOutdated = true;
 
-            % Optionally, overlay the ROI on the image for visualization
-            visboundaries(axMain, mask, 'Color', 'g', 'LineWidth', 1);
-
-            % Delete the freehand ROI object
-            delete(freehandROI);
-            freehandROI = [];
+            % Outline the new ROI (filled at the next image update)
+            newOutlines(end+1) = line('Parent', axMain, ...
+                'XData', outline([1:end 1],1), 'YData', outline([1:end 1],2), ...
+                'Color', 'g', 'LineWidth', 1, ...
+                'HitTest', 'off', 'PickableParts', 'none');
         end
     end
 
@@ -252,7 +248,15 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
     
         % Wait for the user to click on the image to select an ROI
         roiToDelete = [];
-        [x, y] = ginput(1); % Get a single mouse click position
+        fig.CurrentAxes = axMain;
+        [x, y, button] = ginput(1); % Get a single mouse click position
+        if isempty(x) || isequal(button, 27); return; end % Return or ESC
+
+        % Ignore clicks outside of the main image
+        if gca ~= axMain || any(round([y x]) < 1) || any(round([y x]) > size(ROImap))
+            disp('No ROI found at the clicked position.');
+            return
+        end
     
         % Convert the clicked point to a binary mask
         if ~isempty(x) && ~isempty(y)
@@ -265,6 +269,7 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
     
                 % Remove the ROI from the ROImap
                 ROImap(roiToDelete) = 0;
+                overlayOutdated = true;
     
                 % Update the display by redrawing the image without the
                 % deleted ROI
@@ -275,34 +280,37 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
         end
     end
 
-    function overlayROIs()
-        % Overlay remaining ROIs
-        % remainingLabels = unique(ROImap(ROImap > 0));
-        % for i_r = 1:length(remainingLabels)
-        %     mask = (ROImap == remainingLabels(i_r));
-        %     visboundaries(axMain, mask, 'Color', 'g', 'LineWidth', 1);
-        % end
-        
-        mask = ROImap > 0;
-        overlay = zeros([size(mask), 3]); % RGB overlay image
-        overlay(:,:,2) = 1; % green channel full brightness
-        h = imshow(overlay, 'Parent', axMain);
-        set(h, 'AlphaData', 0.4 * double(mask)); % 0.4 where mask==true, 0 where false
-        set(h, 'HitTest', 'off');
+    % Bottom left corner and size of a (square) thumbnail, in the units of
+    % the thumbnail axes
+    function [x0, y0, w, h] = thumbBox(index)
+        panelpx = getpixelposition(thumbPanel);
+        boxpx = [thumbSize, thumbSize*thumbPfactor] .* panelpx(3:4);
+        sz = min(boxpx) ./ panelpx(3:4);
+        w = sz(1); h = sz(2);
+        x0 = 0.05 + (thumbSize - w)/2;
+        y0 = thumbPfactor*(index-1) + (thumbSize*thumbPfactor - h)/2;
+    end
+
+    % Place all thumbnails (needed again only if the panel is resized)
+    function layoutThumbs()
+        for j = 1:numImages
+            [x0, y0, w, h] = thumbBox(j);
+            % XData and YData are the centers of the first and last pixels
+            px = [w h] ./ size(thumbImages(j).CData, [2 1]);
+            set(thumbImages(j), 'XData', [x0+px(1)/2, x0+w-px(1)/2], ...
+                                'YData', [y0+h-px(2)/2, y0+px(2)/2]); % first row on top
+            set(thumbTexts(j), 'Position', [x0+w/2, y0+h/2, 0]);
+        end
+        highlightThumbnail(currentImageIndex);
     end
 
     % Function to highlight the selected thumbnail
     function highlightThumbnail(index)
-        for j = 1:numImages
-            if j == index
-                set(thumbRects(j), 'EdgeColor', 'red'); % Highlight the selected thumbnail
-            else
-                set(thumbRects(j), 'EdgeColor', 'none'); % Remove highlight from others
-            end
-        end
+        [x0, y0, w, h] = thumbBox(index);
+        set(thumbRect, 'Position', [x0, y0, w, h]);
     end
 
-    % Update the position of each thumbnail based on the new offset
+    % Scroll the thumbnails to the new offset
     function shiftThumbs(newoffset)
         maxUp = -szfactor/thumbSize* numImages + .1;
         maxDown = initialOffset;
@@ -315,9 +323,7 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle)
             offset = maxUp;
         end
 
-        for j = 1:numImages
-            set(thumbAxes(j), 'Position', [0.05, thumbPfactor*(j-1) + offset, thumbSize, thumbSize*thumbPfactor]);
-        end
+        set(thumbAx, 'YLim', [0 1] - offset);
     end
 
     % Function to handle key press events (up/down arrow keys)

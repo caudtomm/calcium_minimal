@@ -16,14 +16,10 @@ classdef Preprocessing
             % initialize output
             ROImap_out = zeros(size(ROImap_in));
 
-            labs = unique(ROImap_in); labs(labs==0) = [];
-            nrois = numel(labs);
-
-            for i_roi = 1:nrois
-                thisroi = ROImap_in == labs(i_roi);
-                
-                ROImap_out(thisroi) = i_roi;
-            end
+            % relabel ROIs as 1:nrois, in the order of their labels
+            isroi = ROImap_in ~= 0 & ~isnan(ROImap_in);
+            [~,~,newlabs] = unique(ROImap_in(isroi));
+            ROImap_out(isroi) = newlabs;
         end
     end
 
@@ -783,27 +779,31 @@ classdef Preprocessing
                 obj 
                 ROImap double = [] 
             end
+            % both GUIs show the same images: process them only once
+            anatomy = prepareImagesForDisplay(obj.sj.anatomy_imgs);
+            localcorr = prepareImagesForDisplay(obj.sj.localcorr_imgs);
+
             % select background ROIs
             obj.sj.backgroundROImap = imageSequenceGUI(...
-                obj.sj.anatomy_imgs,...
-                obj.sj.localcorr_imgs,...
+                anatomy,...
+                localcorr,...
                 obj.sj.backgroundROImap,...
-                'Select background ROIs (N->E->S->W)');
+                'Select background ROIs (N->E->S->W)', true);
             obj.sj.backgroundROImap = obj.pruneROIs(obj.sj.backgroundROImap);
             
             % select cell ROIs
             if isempty(ROImap); ROImap = obj.sj.ROImap; end
             obj.sj.ROImap = imageSequenceGUI(...
-                obj.sj.anatomy_imgs,...
-                obj.sj.localcorr_imgs,...
+                anatomy,...
+                localcorr,...
                 ROImap,...
-                'Select neuronal somata');
+                'Select neuronal somata', true);
             obj.sj.ROImap = obj.pruneROIs(obj.sj.ROImap);
             
             % save
             obj.sj = obj.sj.update_currentstate( ...
                 'ROI selection complete');
-            obj.sj.save2mat(obj.autosave)
+            obj.sj.save2mat(obj.autosave, false) % uncompressed: faster
         end
 
         function obj = extractCalciumTraces(obj, outfolder, do_save)    

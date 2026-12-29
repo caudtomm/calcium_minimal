@@ -1008,10 +1008,11 @@ classdef Subject
         end
 
         % Method to save object to MAT file
-        function save2mat(obj,auto)
+        function save2mat(obj,auto,compress)
             arguments
                 obj 
                 auto logical = false
+                compress logical = true % false: faster, but larger file
             end
 
             loc = obj.locations;
@@ -1022,7 +1023,9 @@ classdef Subject
             if ~b; return; end
             % eval(strcat(obj.name,'=obj;'));
             s.(obj.name) = obj;
-            robust_io('save',FileOut,s,'-v7.3');
+            opts = {'-v7.3'};
+            if ~compress; opts{end+1} = '-nocompression'; end
+            robust_io('save',FileOut,s,opts{:});
         end
 
         % Method to save a checkfiles file to the subject_datapath location
