@@ -114,11 +114,14 @@ methods (Static)
 
         % Apply correction to lines
         [N,num_lines] = size(s);
+        s_corrected = zeros(N, num_lines);
         t = (1:N)';
         g_inv = t - fwd_transform; % Inverse mapping
-        % interp1 treats each column (line) independently
-        s_corrected = interp1(t, s, g_inv, 'linear', 'extrap');
-        s_corrected = reshape(s_corrected, N, num_lines);
+        
+        for p = 1:num_lines
+            thisline = s(:, p);
+            s_corrected(:, p) = interp1(t, thisline, g_inv, 'linear', 'extrap');
+        end
 
         % reconstruct image
         img_out(idxeven,:) = s_corrected';
