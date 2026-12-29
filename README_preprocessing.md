@@ -58,7 +58,7 @@ Without an odor log or stimulus series, the data is treated as one continuous re
 | Section | What happens | Your input |
 | --- | --- | --- |
 | Initialize variables, locations | Reads the config, moves into the subject folder | |
-| Bad period inference | Builds the reference image, flags bad frames | **GUI:** pick bad periods, then *Save and Close* |
+| Bad period inference | Builds the reference image, flags bad frames | **GUI:** set the threshold, review and edit the bad periods, then *Save and Close* |
 | Input checks | Reports `ERROR` / `WARN` / `OK` for the inputs | **Fix all errors before continuing** |
 | Startup, create / load fish | Creates the subject (`fish1.mat`) | Confirm if asked to overwrite |
 | Early preprocessing, bidi correction | NaNs bad frames, applies CLAHE, corrects the scan artefact | |
@@ -66,6 +66,12 @@ Without an odor log or stimulus series, the data is treated as one continuous re
 | PCAICA | Removes the most low-frequency-biased component | |
 | Select registration source | Updates anatomy and reference images | Inspect the registration first |
 | Traces | ROI selection, trace extraction, QC | **GUIs:** draw ROIs, set manual fields, QC traces |
+
+In the bad period GUI, the threshold gives the automatic labels; manual edits override them:
+
+- **Review:** `n` / `p` zooms to the next / previous bad period and shows its first frame next to the reference; `j` / `k` steps through frames. Click the similarity plots to show any frame (e.g. to look for missed ones).
+- **Edit:** in the bottom (label) plot, left-drag marks frames bad, right-drag good, shift-drag returns them to automatic. `b` / `g` / `a` does the same for the shown frame, `u` undoes.
+- **Reopening:** saved labels come back as *pre-existing*. Click *Use pre-existing* to continue from them; otherwise saving replaces them (the old CSV is kept as `.bak.csv`).
 
 Bad periods are saved to `orig_trials/<subjectID>_badperiods.csv` (`trial,start,end`; `trial` is the file position).
 

@@ -24,7 +24,8 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 %      computed with a different rigid_registration setting; for .tif
 %      stacks, their pre-existing bad periods are updated from prior_csv.
 %   3. Opens badPeriodSelector on all frameQC outputs (concatenated
-%      trials). 'Save and Close' writes ONE common output file (outfile)
+%      trials), to set the threshold and to view and manually edit the
+%      resulting bad periods. 'Save and Close' writes ONE common output file (outfile)
 %      and the bad periods as <subject>_badperiods.csv (csvfile).
 %
 % NAME-VALUE OPTIONS
@@ -291,6 +292,15 @@ end
 % ------------------------------------------------------------- CSV
 if opts.write_csv && ~isempty(selection)
     bpi_writeBadperiodsCSV(selection, movfiles, csvfile);
+    % Subject.Tiff2Movie skips existing trial .mat files, which hold their
+    % own copy of the bad periods
+    [p, n] = cellfun(@fileparts, movfiles(istif), 'UniformOutput', false);
+    nold = nnz(cellfun(@(a, b) isfile(fullfile(a, [b '.mat'])), p, n));
+    if nold > 0
+        warning('runBadPeriodInference:oldMat', ...
+            ['%d trial .mat file(s) already exist next to the .tif stacks, with their own copy of the bad ' ...
+             'periods. Delete them before creating the subject, or changes made here are ignored.'], nold);
+    end
 end
 end
 

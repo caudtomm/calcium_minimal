@@ -70,7 +70,7 @@ rig.shifts(vi, :) = [sx(:), sy(:)];
 
 % apply to the raw frames
 for k = vi'
-    Y(:, :, k) = shiftFrameNaN(Y(:, :, k), rig.shifts(k, 1), rig.shifts(k, 2));
+    Y(:, :, k) = bpi_shiftFrameNaN(Y(:, :, k), rig.shifts(k, 1), rig.shifts(k, 2));
 end
 movie.stack = Y;
 end
@@ -80,15 +80,4 @@ end
 function out = claheFrame(fr)
 % same settings as BasicMovieProcessor('clahe')
 out = adapthisteq(mat2gray(fr), 'clipLimit', 0.01, 'Distribution', 'uniform');
-end
-
-function out = shiftFrameNaN(fr, sx, sy)
-% integer shift with the convention of shift_data: out(x) = fr(x + s);
-% uncovered pixels are NaN
-sx = round(sx); sy = round(sy);
-[h, w] = size(fr);
-out = nan(h, w);
-r = max(1, 1 - sx):min(h, h - sx);
-c = max(1, 1 - sy):min(w, w - sy);
-out(r, c) = fr(r + sx, c + sy);
 end

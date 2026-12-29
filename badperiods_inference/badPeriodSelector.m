@@ -1,5 +1,5 @@
 function [isbadframe, selection] = badPeriodSelector(input, opts)
-%BADPERIODSELECTOR  GUI to inspect frame similarities and pick a bad-frame threshold.
+%BADPERIODSELECTOR  GUI to pick a bad-frame threshold, and review and edit the result.
 %
 %   isbadframe = badPeriodSelector(input)
 %   [isbadframe, selection] = badPeriodSelector(input, Name, Value, ...)
@@ -14,12 +14,29 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %              trials, vik colormap centred on the threshold)
 %     middle - consecutive-frame similarity (diagonal +1, blue), similarity
 %              to the reference image (orange) and the threshold (red)
-%     bottom - pre-existing (black, if any) and inferred (red) bad frames
-%   Trial extents are drawn as transparent boxes. All plots share the
-%   x-axis: drag to pan, scroll to zoom, double-click (or 'Reset view') to
-%   show everything.
+%     bottom - bad-frame labels: pre-existing (black, if any), automatic
+%              (grey, from the threshold) and final (red, automatic + manual
+%              edits; blue dots where an edit changed the automatic label)
+%     right  - the selected frame, as judged by frameQC (rigidly registered),
+%              and the reference image. The grey scale is fixed within a
+%              trial, so that brightness changes stay visible.
+%   Trial extents are drawn as transparent boxes. The plots on the left
+%   share the x-axis: drag the upper two to pan, scroll to zoom, double-click
+%   them (or 'Reset view') to show everything.
 %
-%   Labeling rule: a frame is bad if its similarity to the reference image is
+%   Reviewing and editing:
+%     click in the upper two plots : show that frame
+%     j / k                        : previous / next frame
+%     p / n                        : zoom to the previous / next bad period
+%     drag in the label plot       : left = bad, right (or ctrl) = good,
+%                                    shift = back to automatic
+%     b / g / a                    : shown frame bad / good / automatic
+%     u                            : undo the last edit
+%   Edits take precedence over the threshold and are kept when the threshold
+%   or the metric changes. 'Use pre-existing' sets all labels to the
+%   pre-existing ones, e.g. to continue from a previously saved CSV.
+%
+%   Automatic labeling rule: a frame is bad if its similarity to the reference image is
 %   below the threshold, or undefined (frame without data):
 %       isbadframe = ~(ref_similarity >= threshold)
 %   The threshold starts at the 5% lowest reference similarity. When
@@ -41,14 +58,16 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %   threshold   : initial threshold (default: 5% lowest reference similarity).
 %
 % OUTPUTS
-%   isbadframe : [N x 1] logical, inferred bad frames of all concatenated
+%   isbadframe : [N x 1] logical, final bad frames (after edits) of all concatenated
 %                trials ([] if closed without saving).
 %   selection  : the saved struct ([] if closed without saving):
 %     .metric, .threshold, .rule
 %     .optimal_threshold, .optimal_iou, .optimal_accuracy (NaN if no
 %      pre-existing bad periods)
 %     .iou_at_threshold, .accuracy_at_threshold
-%     .isbadframe, .isbadframe_preexisting   (concatenated)
+%      (.iou_at_threshold etc. refer to the automatic labels)
+%     .isbadframe, .isbadframe_auto, .isbadframe_preexisting (concatenated)
+%     .manual_edit : [N x 1] int8, 1 = set to bad, -1 = set to good, 0 = automatic
 %     .trial_offsets, .n_frames, .frameQC_files, .created
 %     .trials(k): per input trial
 %         .source_file, .frameQC_file, .trial_num, .nfr
@@ -56,7 +75,8 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %         .consecutive_similarity_all, .ref_similarity_all  (all metrics)
 %         .badperiods_preexisting, .isbadframe_preexisting
 %         .badperiods_inferred ([trial start end], Movie.badperiods format),
-%         .isbadframe_inferred, .frameQC_params
+%         .isbadframe_inferred   (both final, i.e. including manual edits)
+%         .isbadframe_auto, .manual_edit, .frameQC_params
 %
 % See also FRAMEQC, RUNBADPERIODINFERENCE, BPI_OPTIMALTHRESHOLD.
 arguments
@@ -102,10 +122,13 @@ metrics = D.metrics;
 x = (1:N)';
 fbin = max(1, ceil(N / opts.max_display));   % heatmap display bin (frames)
 cache = struct();                             % metric -> display matrix
-drag = struct('active', false, 'x0', 0, 'xl0', [0.5 N+0.5], 'wpix', 1);
+drag = struct('mode', '', 'val', int8(0), 'f0', 1, 'moved', false, 'x0', 0, 'xl0', [0.5 N+0.5], 'wpix', 1);
 cur = struct('metric', '', 's', [], 'c', [], 'th', NaN, ...
     'opt', NaN, 'optIoU', NaN, 'optAcc', NaN, ...
-    'ylo', 0, 'yhi', 1, 'inferred', false(N, 1));
+    'ylo', 0, 'yhi', 1, 'auto', false(N, 1), 'final', false(N, 1), ...
+    'manual', zeros(N, 1, 'int8'), 'frame', 0);
+undo = {};                                    % previous states of cur.manual
+reader = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1]);
 
 mi = 1;
 if ~isempty(opts.metric)
@@ -155,9 +178,11 @@ uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
     'Callback', @onSave);
 
 % -------------------------------------------------------------- axes
-posH = [0.06 0.48 0.87 0.43];
-posL = [0.06 0.23 0.87 0.22];
-posB = [0.06 0.07 0.87 0.12];
+posH = [0.06 0.53 0.60 0.37];
+posL = [0.06 0.31 0.60 0.20];
+posB = [0.06 0.10 0.60 0.18];
+posF = [0.735 0.53 0.255 0.36];
+posR = [0.735 0.13 0.255 0.34];
 
 % heatmap
 axH = axes(fig, 'Units', 'normalized', 'Position', posH);
@@ -179,7 +204,7 @@ patch(axH, 'Faces', reshape(1:4*K, 4, K)', 'Vertices', Vh, 'FaceColor', [0 0 0],
     'FaceAlpha', 0.04, 'EdgeColor', [0 0 0], 'LineWidth', 0.75, ...
     'HitTest', 'off', 'PickableParts', 'none');
 cb = colorbar(axH);
-cb.Position = [0.94 posH(2) 0.012 posH(4)];
+cb.Position = [0.67 posH(2) 0.012 posH(4)];
 axH.Position = posH;
 cb.Label.Interpreter = 'none';
 
@@ -204,29 +229,63 @@ axB = axes(fig, 'Units', 'normalized', 'Position', posB);
 hold(axB, 'on');
 axB.Box = 'on';
 if D.hasPre
-    yB = [-0.2 2.2];
+    yB = [-0.2 3.3];
 else
-    yB = [-0.2 1.1];
+    yB = [-0.2 2.2];
 end
 makeStrips(axB, yB(1), yB(2));
 xs = [x - 0.5; N + 0.5];
-preY = 1.1 + 0.9 * double(D.pre);
+preY = 2.2 + 0.9 * double(D.pre);
 hPre = stairs(axB, xs, [preY; preY(end)], 'Color', [0 0 0], 'LineWidth', 1);
-hInf = stairs(axB, xs, zeros(N+1, 1), 'Color', [0.8 0 0], 'LineWidth', 1);
-set([hPre hInf], 'HitTest', 'off', 'PickableParts', 'none');
+hAuto = stairs(axB, xs, 1.1 * ones(N+1, 1), 'Color', [0.45 0.45 0.45], 'LineWidth', 1);
+hFinal = stairs(axB, xs, zeros(N+1, 1), 'Color', [0.8 0 0], 'LineWidth', 1);
+hMan = plot(axB, x, nan(N, 1), '.', 'Color', [0 0.35 0.9], 'MarkerSize', 8);
+hSel = patch(axB, 'XData', nan(4, 1), 'YData', yB([1 1 2 2])', 'FaceColor', [0 0.35 0.9], ...
+    'FaceAlpha', 0.25, 'EdgeColor', 'none');       % range being edited
+set([hPre hAuto hFinal hMan hSel], 'HitTest', 'off', 'PickableParts', 'none');
 axB.YLim = yB;
 if D.hasPre
-    axB.YTick = [0.45 1.55];
-    axB.YTickLabel = {'inferred', 'pre-existing'};
+    axB.YTick = [0.45 1.55 2.65];
+    axB.YTickLabel = {'final (edit)', 'automatic', 'pre-existing'};
 else
     hPre.Visible = 'off';
-    axB.YTick = 0.45;
-    axB.YTickLabel = {'inferred'};
+    axB.YTick = [0.45 1.55];
+    axB.YTickLabel = {'final (edit)', 'automatic'};
 end
 xlabel(axB, 'frame (concatenated trials)');
 
+% marker of the shown frame
+hMark = [xline(axH, 1), xline(axL, 1), xline(axB, 1)];
+set(hMark, 'Color', [0 0.6 0.3], 'LineWidth', 1, 'Visible', 'off', ...
+    'HitTest', 'off', 'PickableParts', 'none');
+
+% frame viewer
+[axF, hF] = makeImageAxes(fig, posF);
+title(axF, 'click a plot to show a frame', 'FontSize', 9, 'Interpreter', 'none');
+[axR, hR] = makeImageAxes(fig, posR);
+title(axR, 'reference image', 'FontSize', 9, 'Interpreter', 'none');
+
+% edit controls
+uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+    'Position', [0.735 0.075 0.075 0.035], 'String', 'Undo edit', 'Callback', @(~, ~) undoEdit());
+uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+    'Position', [0.815 0.075 0.075 0.035], 'String', 'Clear edits', ...
+    'Callback', @(~, ~) setManual(zeros(N, 1, 'int8')));
+hUsePre = uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+    'Position', [0.895 0.075 0.095 0.035], 'String', 'Use pre-existing', ...
+    'TooltipString', 'Set all labels to the pre-existing ones (the threshold then has no effect until ''Clear edits'')', ...
+    'Callback', @(~, ~) setManual(int8(2 * double(D.pre) - 1)));
+if ~D.hasPre; hUsePre.Enable = 'off'; end
+hEdits = uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.735 0.042 0.255 0.025], ...
+    'String', '', 'HorizontalAlignment', 'left', 'BackgroundColor', bg);
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.01 0.005 0.98 0.027], ...
+    'HorizontalAlignment', 'left', 'BackgroundColor', bg, 'String', ...
+    ['Label plot: left-drag = bad, right-drag = good, shift-drag = automatic   |   ' ...
+     'Upper plots: click = show frame, drag = pan, scroll = zoom   |   ' ...
+     'Keys: j/k previous/next frame, p/n previous/next bad period, b/g/a = bad/good/automatic, u = undo']);
+
 allAx = [axH axL axB];
-for ax = allAx
+for ax = [allAx axF axR]
     try disableDefaultInteractivity(ax); catch, end
     try ax.Toolbar.Visible = 'off'; catch, end
 end
@@ -235,11 +294,14 @@ fig.WindowScrollWheelFcn = @onScroll;
 fig.WindowButtonDownFcn = @onDown;
 fig.WindowButtonMotionFcn = @onMove;
 fig.WindowButtonUpFcn = @onUp;
+fig.WindowKeyPressFcn = @onKey;
+fig.CloseRequestFcn = @onClose;
 
 % ------------------------------------------------------------- start
 setMetric(mi, opts.threshold);
 resetView();
 uiwait(fig);
+reader = [];     % closes the open .tif, if any
 
 if ~saved
     warning('badPeriodSelector:notSaved', 'Window closed without saving: nothing was written.');
@@ -345,20 +407,161 @@ end
         axL.YLim = [lo - pad, hi + pad];
         updateStrips(stripsL, axL.YLim(1), axL.YLim(2));
 
-        % labels
-        cur.inferred = ~(cur.s >= t);
-        hInf.YData = 0.9 * double([cur.inferred; cur.inferred(end)]);
-        nb = nnz(cur.inferred);
+        cur.auto = ~(cur.s >= t);
+        refreshLabels();
+    end
+
+    % --------------------------------------------------- manual edits
+    function refreshLabels()
+        cur.final = (cur.auto & cur.manual ~= -1) | cur.manual == 1;
+        hAuto.YData = 1.1 + 0.9 * double([cur.auto; cur.auto(end)]);
+        hFinal.YData = 0.9 * double([cur.final; cur.final(end)]);
+        changed = cur.final ~= cur.auto;
+        ym = nan(N, 1);
+        ym(changed) = 1;
+        hMan.YData = ym;
+
+        nb = nnz(cur.final);
         str = sprintf('flagged: %d / %d frames (%.1f%%)', nb, N, 100*nb/N);
         if D.hasPre
-            [iou, acc] = bpi_labelAgreement(cur.inferred, D.pre);
+            [iou, acc] = bpi_labelAgreement(cur.final, D.pre);
             str = sprintf('%s  |  vs. pre-existing: IoU %.1f%%, accuracy %.1f%%', str, 100*iou, 100*acc);
         end
         hCur.String = str;
+        hEdits.String = sprintf('%d bad period(s)  |  manual edits: +%d / -%d bad frames', ...
+            numel(periodStarts()), nnz(changed & cur.final), nnz(changed & ~cur.final));
+        updateFrameTitle();
+    end
+
+    function setManual(m)
+        if isequal(m, cur.manual); return; end
+        undo{end+1} = cur.manual;
+        if numel(undo) > 200; undo(1) = []; end
+        cur.manual = m;
+        refreshLabels();
+    end
+
+    function editRange(f1, f2, val)
+        m = cur.manual;
+        m(min(f1, f2):max(f1, f2)) = val;
+        setManual(m);
+    end
+
+    function undoEdit()
+        if isempty(undo); return; end
+        cur.manual = undo{end};
+        undo(end) = [];
+        refreshLabels();
+    end
+
+    function st = periodStarts()
+        % first frames of the final bad periods (split at trial borders)
+        isfirst = cur.final & ~[false; cur.final(1:end-1)];
+        isfirst(D.offset + 1) = cur.final(D.offset + 1);
+        st = find(isfirst);
+    end
+
+    function gotoPeriod(dir)
+        st = periodStarts();
+        if dir > 0
+            f1 = st(find(st > cur.frame, 1, 'first'));
+        else
+            f1 = st(find(st < cur.frame, 1, 'last'));
+        end
+        if isempty(f1); return; end
+        lastfr = D.offset(trialOf(f1)) + D.nfr(trialOf(f1));
+        f2 = f1 - 1 + find([~cur.final(f1+1:lastfr); true], 1);
+        ctx = max(50, f2 - f1 + 1);
+        setX([f1 - ctx, f2 + ctx]);
+        showFrame(f1);
+    end
+
+    % --------------------------------------------------- frame viewer
+    function kt = trialOf(f)
+        kt = find(D.offset < f, 1, 'last');
+    end
+
+    function showFrame(f)
+        f = min(max(round(f), 1), N);
+        cur.frame = f;
+        set(hMark, 'Value', f, 'Visible', 'on');
+        xl = axL.XLim;
+        if f < xl(1) || f > xl(2)
+            setX(f + [-0.5 0.5] * diff(xl));
+        end
+        updateFrameTitle();
+        try
+            kt = trialOf(f);
+            if reader.trial ~= kt
+                fig.Pointer = 'watch';
+                drawnow;
+                reader = openTrial(D.files{kt}, D.qc{kt});
+                reader.trial = kt;
+                % grey scale from the frame most similar to the reference
+                [~, best] = max(cur.s(D.offset(kt) + (1:D.nfr(kt))));
+                reader.clim = greyLimits(readFrame(reader, best));
+                fig.Pointer = 'arrow';
+                Rimg = double(D.qc{kt}.reference_img);
+                showImage(axR, hR, Rimg, greyLimits(Rimg));
+            end
+            showImage(axF, hF, readFrame(reader, f - D.offset(kt)), reader.clim);
+        catch ME
+            fig.Pointer = 'arrow';
+            reader.trial = 0;
+            showImage(axF, hF, NaN, [0 1]);
+            title(axF, {'frame could not be loaded:', ME.message}, 'Color', [0.8 0 0], 'Interpreter', 'none');
+        end
+    end
+
+    function updateFrameTitle()
+        f = cur.frame;
+        if f == 0; return; end
+        kt = trialOf(f);
+        if cur.final(f)
+            lab = 'BAD'; col = [0.8 0 0];
+        else
+            lab = 'good'; col = [0 0.45 0.2];
+        end
+        if cur.manual(f) ~= 0; lab = [lab ' (manual)']; end
+        title(axF, sprintf('trial %d, frame %d/%d: %s, similarity %.4g', ...
+            D.trial_num(kt), f - D.offset(kt), D.nfr(kt), lab, cur.s(f)), 'Color', col);
+    end
+
+    function onKey(~, evt)
+        switch evt.Key
+            case 'j'
+                showFrame(cur.frame - 1);
+            case 'k'
+                showFrame(cur.frame + 1);
+            case 'n'
+                gotoPeriod(1);
+            case 'p'
+                gotoPeriod(-1);
+            case {'b', 'g', 'a'}
+                if cur.frame > 0
+                    vals = struct('b', int8(1), 'g', int8(-1), 'a', int8(0));
+                    editRange(cur.frame, cur.frame, vals.(evt.Key));
+                end
+            case 'u'
+                undoEdit();
+        end
+    end
+
+    function onClose(~, ~)
+        if any(cur.manual ~= 0)
+            answer = questdlg('Close without saving? Manual edits will be lost.', ...
+                'Bad period selector', 'Discard and close', 'Cancel', 'Cancel');
+            if ~strcmp(answer, 'Discard and close'); return; end
+        end
+        delete(fig);
     end
 
     function onMetric(src, ~)
         setMetric(src.Value);
+        % release the keyboard focus, else the menu reacts to the shortcut keys
+        src.Enable = 'off';
+        drawnow;
+        src.Enable = 'on';
     end
 
     function onSlider(src, ~)
@@ -419,15 +622,38 @@ end
         setX(cx + (xl - cx) * factor);
     end
 
+    function f = frameUnderPointer(p)
+        % frame at the pointer's x-position, for an axes at pixel position p
+        xl = axL.XLim;
+        f = round(xl(1) + (fig.CurrentPoint(1) - p(1)) / p(3) * (xl(2) - xl(1)));
+        f = min(max(f, 1), N);
+    end
+
     function onDown(~, ~)
         [ax, p] = axUnderPointer();
         if isempty(ax); return; end
+        if ax == axB
+            switch fig.SelectionType
+                case 'normal'
+                    drag.val = int8(1);
+                case 'alt'
+                    drag.val = int8(-1);
+                case 'extend'
+                    drag.val = int8(0);
+                % 'open' (fast second click): same action as the first click
+            end
+            drag.mode = 'edit';
+            drag.f0 = frameUnderPointer(p);
+            drawSelection(drag.f0);
+            return
+        end
         switch fig.SelectionType
             case 'open'
-                drag.active = false;
+                drag.mode = '';
                 resetView();
             case 'normal'
-                drag.active = true;
+                drag.mode = 'pan';
+                drag.moved = false;
                 drag.x0 = fig.CurrentPoint(1);
                 drag.xl0 = axL.XLim;
                 drag.wpix = p(3);
@@ -435,13 +661,36 @@ end
     end
 
     function onMove(~, ~)
-        if ~drag.active; return; end
-        dx = fig.CurrentPoint(1) - drag.x0;
-        setX(drag.xl0 - dx / drag.wpix * (drag.xl0(2) - drag.xl0(1)));
+        switch drag.mode
+            case 'pan'
+                dx = fig.CurrentPoint(1) - drag.x0;
+                if abs(dx) > 3; drag.moved = true; end
+                if drag.moved
+                    setX(drag.xl0 - dx / drag.wpix * (drag.xl0(2) - drag.xl0(1)));
+                end
+            case 'edit'
+                drawSelection(frameUnderPointer(getpixelposition(axB)));
+        end
     end
 
     function onUp(~, ~)
-        drag.active = false;
+        mode = drag.mode;
+        drag.mode = '';
+        switch mode
+            case 'pan'
+                if ~drag.moved
+                    showFrame(frameUnderPointer(getpixelposition(axL)));
+                end
+            case 'edit'
+                hSel.XData = nan(4, 1);
+                editRange(drag.f0, frameUnderPointer(getpixelposition(axB)), drag.val);
+        end
+    end
+
+    function drawSelection(f)
+        lo = min(drag.f0, f) - 0.5;
+        hi = max(drag.f0, f) + 0.5;
+        hSel.XData = [lo; hi; hi; lo];
     end
 
     function h = makeStrips(ax, ylo, yhi)
@@ -501,17 +750,19 @@ end
         res = struct();
         res.metric = m;
         res.threshold = cur.th;
-        res.rule = 'isbadframe = ~(ref_similarity >= threshold): similarity to the reference image below threshold, or undefined';
+        res.rule = 'isbadframe = ~(ref_similarity >= threshold): similarity to the reference image below threshold, or undefined; then overridden where manual_edit ~= 0';
         res.optimal_threshold = cur.opt;
         res.optimal_iou = cur.optIoU;
         res.optimal_accuracy = cur.optAcc;
         if D.hasPre
-            [res.iou_at_threshold, res.accuracy_at_threshold] = bpi_labelAgreement(cur.inferred, D.pre);
+            [res.iou_at_threshold, res.accuracy_at_threshold] = bpi_labelAgreement(cur.auto, D.pre);
         else
             res.iou_at_threshold = NaN;
             res.accuracy_at_threshold = NaN;
         end
-        res.isbadframe = cur.inferred;
+        res.isbadframe = cur.final;
+        res.isbadframe_auto = cur.auto;
+        res.manual_edit = cur.manual;
         res.isbadframe_preexisting = D.pre;
         res.trial_offsets = D.offset;
         res.n_frames = N;
@@ -538,7 +789,9 @@ end
             end
             t.badperiods_preexisting = q.badperiods;
             t.isbadframe_preexisting = D.pre(idx);
-            t.isbadframe_inferred = cur.inferred(idx);
+            t.isbadframe_inferred = cur.final(idx);
+            t.isbadframe_auto = cur.auto(idx);
+            t.manual_edit = cur.manual(idx);
             t.badperiods_inferred = bpi_maskToPeriods(t.isbadframe_inferred, D.trial_num(k));
             t.frameQC_params = struct();
             if isfield(q, 'params'); t.frameQC_params = q.params; end
@@ -557,5 +810,65 @@ if isempty(v)
     v = 0;
 else
     v = v(max(1, ceil(q * numel(v))));
+end
+end
+
+function [ax, h] = makeImageAxes(fig, pos)
+ax = axes(fig, 'Units', 'normalized', 'Position', pos);
+hold(ax, 'on');
+h = image(ax, 'CData', NaN, 'CDataMapping', 'scaled');
+ax.YDir = 'reverse';
+ax.DataAspectRatio = [1 1 1];
+ax.XTick = [];
+ax.YTick = [];
+ax.Box = 'on';
+colormap(ax, gray(256));
+end
+
+function showImage(ax, h, img, lims)
+[nr, nc] = size(img);
+set(h, 'CData', img, 'XData', [1 nc], 'YData', [1 nr]);
+set(ax, 'XLim', [0.5 nc + 0.5], 'YLim', [0.5 nr + 0.5], 'CLim', lims);
+end
+
+function lims = greyLimits(img)
+lims = [lowQuantile(img(:), 0.01), lowQuantile(img(:), 0.995)];
+if ~(lims(2) > lims(1)); lims(2) = lims(1) + 1; end
+end
+
+function r = openTrial(qcfile, qc)
+% source movie of a trial, for reading single frames (see readFrame)
+r = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1]);
+src = '';
+if isfield(qc, 'source_file'); src = char(qc.source_file); end
+if ~isfile(src)
+    error('badPeriodSelector:noSource', 'Source movie not found: %s', src);
+end
+[~, ~, ext] = fileparts(src);
+if strcmpi(ext, '.mat')
+    s = load(src, 'movie');
+    r.stack = s.movie.stack;
+else
+    r.tif = Tiff(src, 'r');      % frames are read one by one
+end
+w = whos('-file', qcfile);
+if any(strcmp({w.name}, 'rigidreg'))
+    s = load(qcfile, 'rigidreg');
+    r.shifts = s.rigidreg.shifts;
+end
+end
+
+function img = readFrame(r, f)
+% frame f of the trial, with the rigid shift applied before frameQC (if any)
+if isempty(r.tif)
+    img = double(r.stack(:, :, f));
+else
+    ws = warning('off', 'MATLAB:imagesci:tiffmexutils:libtiffWarning');
+    restore = onCleanup(@() warning(ws));
+    setDirectory(r.tif, f);
+    img = double(read(r.tif));
+end
+if ~isempty(r.shifts)
+    img = bpi_shiftFrameNaN(img, r.shifts(f, 1), r.shifts(f, 2));
 end
 end
