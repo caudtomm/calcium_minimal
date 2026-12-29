@@ -104,6 +104,13 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared)
     layoutThumbs();
     set(thumbPanel, 'SizeChangedFcn', @(~,~) layoutThumbs());
 
+    % Button to clear all ROIs. It keeps the keyboard focus once clicked, so
+    % it must forward key presses for the shortcuts to keep working
+    uicontrol('Parent', fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+              'Position', [0.05, 0.955, thumbPanel_w, 0.04], ...
+              'String', 'Clear all ROIs', ...
+              'Callback', @(~,~) clearAllROIs(), 'KeyPressFcn', @keyPressCallback);
+
     updateMainImage(currentImageIndex);
 
     % Pause the execution until the GUI is closed
@@ -278,6 +285,20 @@ function ROImap = imageSequenceGUI(images,localCorr,ROImap,GUItitle,isPrepared)
                 disp('No ROI found at the clicked position.');
             end
         end
+    end
+
+    % Delete all ROIs of this window, after confirmation
+    function clearAllROIs()
+        nrois = numel(unique(ROImap(ROImap > 0)));
+        if nrois == 0; disp('No ROIs to clear.'); return; end
+
+        answer = questdlg(sprintf('Delete all %d ROIs? This cannot be undone.', nrois), ...
+                          'Clear all ROIs', 'Clear all', 'Cancel', 'Cancel');
+        if ~strcmp(answer, 'Clear all'); return; end % cancelled or closed
+
+        ROImap(:) = 0;
+        overlayOutdated = true;
+        updateMainImage(currentImageIndex);
     end
 
     % Bottom left corner and size of a (square) thumbnail, in the units of
