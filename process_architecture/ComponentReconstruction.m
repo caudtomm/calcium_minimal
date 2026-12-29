@@ -20,7 +20,10 @@ classdef ComponentReconstruction < MovieProcessing
             outputdata = inputdata; % init for badperiods
             pxmu = obj.operation.pxmu;
             pxstd = obj.operation.pxstd;
+            % transform: [px x px] matrix, or struct with its low-rank factors
+            % (left*right), which are applied one after the other
             W = obj.operation.transform;
+            if ~isstruct(W); W = struct('left',W,'right',1); end
             idx_nanpx = obj.operation.idx_nanpx;
             method = obj.operation.inputmethod;
             mode = obj.operation.mode;
@@ -43,9 +46,9 @@ classdef ComponentReconstruction < MovieProcessing
             disp('Reconstructing component ...')
             switch mode
                 case 'nooffset'
-                    reconstructed = (W * ((inputdata-pxmu)./pxstd)) .* pxstd;
+                    reconstructed = (W.left * (W.right * ((inputdata-pxmu)./pxstd))) .* pxstd;
                 case 'withoffset'
-                    reconstructed = (W * ((inputdata-pxmu)./pxstd)) .* pxstd + pxmu;
+                    reconstructed = (W.left * (W.right * ((inputdata-pxmu)./pxstd))) .* pxstd + pxmu;
                 otherwise
                     error('specified reconstruction mode unknown.')
             end

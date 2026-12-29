@@ -716,8 +716,13 @@ classdef Preprocessing
 
             % keep only idx
             to_elim = true(width(wmapsIC),1); to_elim(idx) = false;
-            Wnew = wmapsIC; Wnew(:,to_elim) = zeros(height(wmapsIC),sum(to_elim));
-            W = wmapsIC * pinv(Wnew);
+            % The reconstruction operator is W = wmapsIC * pinv(Wnew), Wnew
+            % being wmapsIC with all columns but idx set to zero. The rows of
+            % pinv(Wnew) for the zeroed columns are zero, so W = left * right
+            % with the factors below. W itself is [px x px] (> 100 GB) and is
+            % never formed: ComponentReconstruction applies the factors.
+            W.left = wmapsIC(:,~to_elim); % [px x numel(idx)]
+            W.right = pinv(W.left); % [numel(idx) x px]
 
             % -------
 
