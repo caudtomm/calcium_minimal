@@ -126,6 +126,10 @@ p.sj.save2mat(p.autosave);
 
 tracesfolder = 'traces\conservative2';
 if ~isfolder(tracesfolder); mkdir(tracesfolder); end
+% Independently triggered trials: traces are [t, roi, trial], F0 per trial.
+% Continuous acquisitions (idle or with stimulations): one uninterrupted
+% [t, roi] recording, F0 in a sliding window of 180 s (3rd input to change it,
+% e.g. p.extractCalciumTraces(tracesfolder,true,300)).
 p = p.extractCalciumTraces(tracesfolder,true);
 
 p = p.TracesQC; % manual input required
@@ -151,7 +155,9 @@ a.locations = a.locations.setDrive(thisdrive);
 a.locations = a.locations.setDataFolder(datafolder);
 
 
-% load 'light' traces (without single px values)
+% load 'light' traces (without single px values). Lists the type of each
+% session (trials / continuous / idle) and warns if a group mixes them: use a
+% separate group in the data record for each type.
 a = a.loadSubjectTraces;
 
 a.name = "odorexp004_manICconservative_240526";

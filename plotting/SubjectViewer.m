@@ -23,11 +23,12 @@ classdef SubjectViewer
 
             % figure 1
             h = figure;
+            n = ceil(sqrt(ntrials+1)); % grid size (+1: reference)
             for i_trial = 1:ntrials
-                subplot(6,6,i_trial); imagesc(anatomy(:,:,i_trial));
+                subplot(n,n,i_trial); imagesc(anatomy(:,:,i_trial));
                 title(num2str(i_trial))
             end
-            subplot(6,6,36); imagesc(obj.sj.reference_img); title('reference')
+            subplot(n,n,n^2); imagesc(obj.sj.reference_img); title('reference')
         end
 
     end
