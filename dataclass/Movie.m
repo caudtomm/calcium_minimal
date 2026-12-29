@@ -492,8 +492,10 @@ classdef Movie
                             end
                             close(t)
                         else
-                            movie = obj.stack;
-                            saveastiff(uint16(movie), FileOut)
+                            movie = losslessTiffData(obj.stack);
+                            opts.color = false;
+                            opts.big = isa(movie,'double'); % 4x larger files
+                            saveastiff(movie, FileOut, opts);
                         end
                     end
 
@@ -526,6 +528,19 @@ classdef Movie
     end
 end
 
+
+function data = losslessTiffData(data)
+    % uint16 if that preserves every value, otherwise double (e.g. CLAHE
+    % movies are in [0,1]: uint16 would reduce them to zeros and ones)
+    for i = 1:size(data,3)
+        frame = data(:,:,i);
+        if ~isequal(double(uint16(frame)), double(frame))
+            data = double(data);
+            return
+        end
+    end
+    data = uint16(data);
+end
 
 function [stack,scanimage_meta,path,meta] = readSource(src)
     % initialize
