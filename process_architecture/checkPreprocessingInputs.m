@@ -53,6 +53,11 @@ function [ok, report] = checkPreprocessingInputs(subjectID, drive, datafolder, o
 %     references/rawtrials/
 %       metadata.json                 Name, Trial_relativenum, Frame_range
 %       <reference image>.tif|.mat    single-frame image (or Snippet MAT)
+%     references/PMToff/, references/noLight/   (opt.) only used if the
+%                                     json has Internal_reference = false
+%       <movie>.mat|.tif              background snippet, used in full; if
+%                                     absent: Frame_range of the common
+%                                     background movie in <datafolder>
 
 arguments
     subjectID char
@@ -63,8 +68,9 @@ arguments
     opts.expected_framerate double = 7.67
 end
 
-% hardcoded in Preprocessing.extractCalciumTraces: used for PMToff / noLight
-% when the corresponding json has Internal_reference = false
+% hardcoded in Preprocessing.loadBackgroundSnippet: used for PMToff / noLight
+% when the corresponding json has Internal_reference = false and there is no
+% movie in references/PMToff or references/noLight
 DEFAULT_BG_MOVIE = 'TC_240218_TC0028_240213beh1b2_sxpDp_odorexp004_RPB3144501500AG_00035_00001.tif';
 
 report = struct('level',{},'item',{},'message',{});
@@ -344,14 +350,20 @@ for c = {'PMToff','noLight'}
     end
     if meta.Internal_reference
         checkTrialRef(meta, item, false);
+        continue
+    end
+    [bgmovie, candidates] = findBackgroundMovie(subject_datapath, c{1});
+    if ~isempty(bgmovie)
+        checkBackgroundMovie(bgmovie, candidates, item);
     else
         checkFrameRange(meta, item, NaN);
         bgfile = fullfiletol(general_datapath, DEFAULT_BG_MOVIE);
         if ~isfile(bgfile)
-            add('ERROR', item, ['Internal_reference is false, but the default background ' ...
-                'movie is missing: %s'], bgfile);
+            add('ERROR', item, ['Internal_reference is false, but there is no movie in ' ...
+                'references/%s and the common background movie is missing: %s'], c{1}, bgfile);
         else
-            add('OK', item, 'Uses the default background movie.');
+            add('WARN', item, ['No movie in references/%s: the common background movie ' ...
+                'is used.'], c{1});
         end
     end
 end
@@ -390,6 +402,29 @@ finish();
             s = jsondecode(fileread(f));
         catch ME
             add('ERROR', item, 'Invalid JSON: %s', ME.message); s = [];
+        end
+    end
+
+    function checkBackgroundMovie(bgmovie, candidates, item)
+        if numel(candidates) > 1
+            add('WARN', item, 'Several background movies, the first is used: %s', strjoin(candidates,', '));
+        end
+        try
+            if endsWith(bgmovie, '.mat')
+                vars = whos('-file', bgmovie);
+                if ~any(strcmp({vars.name},'movie'))
+                    add('ERROR', item, '%s has no variable "movie".', bgmovie); return
+                end
+                add('OK', item, 'Uses %s in full.', bgmovie);
+            else
+                nf = numel(imfinfo(bgmovie));
+                if nf < 2
+                    add('ERROR', item, '%s has a single frame: a movie is expected.', bgmovie); return
+                end
+                add('OK', item, 'Uses %s in full (%d frames).', bgmovie, nf);
+            end
+        catch ME
+            add('ERROR', item, 'Cannot read %s: %s', bgmovie, ME.message);
         end
     end
 

@@ -83,6 +83,43 @@ classdef Preprocessing
             writetable(vertcat(tabs{:}), filename);
         end
 
+        function snip = loadBackgroundSnippet(obj, tag)
+            % Background snippet (tag: 'PMToff' or 'noLight'), as specified
+            % in orig_trials/<tag>_metadata.json:
+            % - Internal_reference true: Frame_range of one of the trials
+            % - Internal_reference false: the movie in references/<tag>, in
+            %   full (Frame_range is ignored). Only if there is none:
+            %   Frame_range of the common background movie.
+            loc = obj.sj.locations;
+            meta = readJson(fullfiletol(loc.subject_datapath, ...
+                loc.orig_trials, [tag,'_metadata.json']));
+
+            if meta.Internal_reference
+                src = fullfiletol(loc.subject_datapath, loc.orig_trials, ...
+                    obj.sj.filelist(meta.Trial_relativenum).name);
+            else
+                [src, candidates] = findBackgroundMovie(loc.subject_datapath, tag);
+                if ~isempty(src)
+                    if numel(candidates) > 1
+                        warning('Several %s movies available. Selected: %s', ...
+                            tag, candidates{1})
+                    end
+                    movie = Movie(src);
+                    movie.path = getFileNameSpecs(src); % a MAT may store another path
+                    snip = Snippet(movie, 1:size(movie.stack,3));
+                    return
+                end
+
+                % last resort (same file name in checkPreprocessingInputs)
+                src = fullfiletol(loc.general_datapath, ...
+                    'TC_240218_TC0028_240213beh1b2_sxpDp_odorexp004_RPB3144501500AG_00035_00001.tif');
+                warning('No movie in references/%s: using the common background movie %s', ...
+                    tag, src)
+            end
+
+            snip = Snippet(src, meta.Frame_range(1):meta.Frame_range(2));
+        end
+
         function stage(obj, fmt, varargin)
             % announce a processing stage; applies obj.verbose
             pplog('quiet', ~obj.verbose);
@@ -817,7 +854,6 @@ classdef Preprocessing
                 F0_window double {mustBeScalarOrEmpty, mustBePositive} = []
             end
             obj.stage('Extract calcium traces');
-            loc = obj.sj.locations;
 
             % temporary
             obj.sj.backgroundROImap = obj.pruneROIs(obj.sj.backgroundROImap);
@@ -827,34 +863,11 @@ classdef Preprocessing
             if ~isempty(F0_window); obj.sj.traces.F0_window = F0_window; end
             cd(fullfiletol(obj.sj.locations.subject_datapath))
             
-            defaultrefmovieforbackground = 'TC_240218_TC0028_240213beh1b2_sxpDp_odorexp004_RPB3144501500AG_00035_00001.tif';
-            defaultrefmovieforbackground = fullfiletol(obj.sj.locations.general_datapath,defaultrefmovieforbackground);
-            
             cd(fullfiletol(obj.sj.locations.traces_src))
 
-            % set PMToff
-            PMToffmeta = fullfiletol(loc.subject_datapath, loc.orig_trials, 'PMToff_metadata.json');
-            PMToffmeta = readJson(PMToffmeta);
-            interval = PMToffmeta.Frame_range(1):PMToffmeta.Frame_range(2);
-            if PMToffmeta.Internal_reference
-                refmovie = obj.sj.filelist(PMToffmeta.Trial_relativenum).name;
-                refmovie = fullfiletol(loc.subject_datapath,loc.orig_trials,refmovie);
-                obj.sj.traces = obj.sj.traces.setPMToff(Snippet(refmovie,interval));
-            else
-                obj.sj.traces = obj.sj.traces.setPMToff(Snippet(defaultrefmovieforbackground,interval));
-            end
-
-            % set noLight
-            noLightmeta = fullfiletol(loc.subject_datapath, loc.orig_trials, 'noLight_metadata.json');
-            noLightmeta = readJson(noLightmeta);
-            interval = noLightmeta.Frame_range(1):noLightmeta.Frame_range(2);
-            if noLightmeta.Internal_reference
-                refmovie = obj.sj.filelist(noLightmeta.Trial_relativenum).name;
-                refmovie = fullfiletol(loc.subject_datapath,loc.orig_trials,refmovie);
-                obj.sj.traces = obj.sj.traces.setNoLight(Snippet(refmovie,interval));
-            else
-                obj.sj.traces = obj.sj.traces.setNoLight(Snippet(defaultrefmovieforbackground,interval));
-            end
+            % set PMToff and noLight
+            obj.sj.traces = obj.sj.traces.setPMToff(obj.loadBackgroundSnippet('PMToff'));
+            obj.sj.traces = obj.sj.traces.setNoLight(obj.loadBackgroundSnippet('noLight'));
 
             % get the actual traces
             obj.sj.traces = obj.sj.traces.defineFundamentalProperties(obj.sj);

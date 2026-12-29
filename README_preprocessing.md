@@ -40,6 +40,7 @@ Everything lives in `<drive>/<datafolder>/<subjectID>/`:
 | `orig_trials/<subjectID>_<first trial#>` and `..._stimtypes.csv` | Stimulus series (legacy LabVIEW system, instead of the two above) |
 | `orig_trials/PMToff_metadata.json`, `noLight_metadata.json` | Background frames, needed for trace extraction |
 | `references/rawtrials/metadata.json` | Which frames make the reference image (by convention I used a 101 frames snippet) |
+| `references/PMToff/`, `references/noLight/` | Optional: one background movie each (`.tif`, or `.mat` with variable `movie`), used if `Internal_reference` is `false` |
 
 Example `metadata.json`:
 
@@ -49,7 +50,10 @@ Example `metadata.json`:
 
 `Trial_relativenum` is the position of the file in the sorted trial list, not the trial number.
 
-`PMToff_metadata.json` and `noLight_metadata.json` take `Frame_range` and `Internal_reference` (plus `Trial_relativenum` if `Internal_reference` is `true`).
+`PMToff_metadata.json` and `noLight_metadata.json` take `Frame_range` and `Internal_reference` (plus `Trial_relativenum` if `Internal_reference` is `true`). If `Internal_reference` is `false`:
+
+1. The movie in `references/PMToff/` or `references/noLight/` is used in full, as an already cut snippet. `Frame_range` is ignored and can be omitted.
+2. Only if there is no such movie, `Frame_range` is taken from the common background movie in `<drive>/<datafolder>/`.
 
 Without an odor log or stimulus series, the data is treated as one continuous recording with no stimulation.
 
