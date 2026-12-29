@@ -67,7 +67,7 @@ Without an odor log or stimulus series, the data is treated as one continuous re
 | Registration | Optic-flow registration and correction (slow) | |
 | PCAICA | Removes the most low-frequency-biased component | |
 | Select registration source | Updates anatomy and reference images | Inspect the registration first |
-| Traces | ROI selection, trace extraction, QC | **GUIs:** draw or estimate ROIs, set manual fields, QC traces |
+| Traces | ROI selection, trace extraction, QC | **GUIs:** draw ROIs, set manual fields, QC traces |
 
 In the bad period GUI, a frame is automatically bad if its similarity to the reference is below the threshold, or if too little of the reference is in view after rigid registration. The result is then cleaned up within each movie file, and manual edits override it. These settings can be changed in the GUI, which updates the labels immediately; `runBadPeriodInference` takes the same names to set the starting values:
 
@@ -100,15 +100,6 @@ If something needs fixing:
 3. Run *create fish* again and check the new movie.
 
 *Create fish* leaves MATLAB in `trials/`. `cd` back to the subject folder before running *load fish*, or `fish1.mat` is not found.
-
-### Estimating ROIs
-
-In the *Select neuronal somata* window, **Estimate ROIs** proposes cell outlines from the trial averages and local correlation maps, for you to correct:
-
-- **Cell diameter:** typical soma size in pixels. If there are ROIs already, their median size is proposed, so drawing a few cells first is a good way to set it.
-- **Threshold:** raise it for fewer, clearer cells; lower it for more. It is relative to the whole image, so expect false positives where cells are sparse (try 3).
-- **Edit:** `d` then click deletes an ROI, `f` draws one. `q` / `w` shows the trial average without / with ROIs, `e` / `r` the local correlation, `t` the ROI map.
-- **Repeat:** estimating again replaces the previous estimates of this window. ROIs that you drew, or that were there when the window opened, are kept.
 
 ### Console output
 
