@@ -178,6 +178,8 @@ classdef Preprocessing
             % initialize Batch Process
             b = BatchProcess(BasicMovieProcessor('replace_badperiods_with_nans'));
             b.init.description = "Replace bad periods with nans in raw trials";
+            b.parallelItems = true;
+            b.maxMovieBytes = obj.sj.getMaxMovieBytes;
             b.nameFilter = obj.subjectFileStems; % only the subject's movies, in file order
             b = b.setDataPath(datapath);
             
