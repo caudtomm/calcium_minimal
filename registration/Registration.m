@@ -37,7 +37,16 @@ classdef (Abstract) Registration < MovieProcessing
             movie = rbp.data_processed;
             
             % register
-            [obj, movie, op] = obj.registration_alg(movie);
+            if size(movie.stack,3) == 0
+                % every frame is a bad period: nothing to register, the
+                % output is all NaNs (bad periods are added back below)
+                warning('Registration:noValidFrames', ...
+                    'All frames are bad periods: registration skipped.');
+                op = obj.operation;
+                if isempty(op); op = struct(); end % non-empty: marks it as computed
+            else
+                [obj, movie, op] = obj.registration_alg(movie);
+            end
             obj.data_processed = movie;
             obj = obj.tailsequence();
 

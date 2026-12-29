@@ -8,6 +8,9 @@ function [periods, len] = convertPeriods(X,reverse, len)
     if ~reverse % X is logical
         X = logical(X);
         len = length(X);
+
+        % no transitions to detect if everything is one single period
+        if len > 0 && all(X); periods = [1, len]; return; end
     
         pstart = find(diff(X)==1)+1;
         pend = find(diff(X)==-1);

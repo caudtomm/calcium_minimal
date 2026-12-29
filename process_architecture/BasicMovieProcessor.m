@@ -200,6 +200,10 @@ elseif length(rm_idx)<numberframes
     rm_idx = tmp; clear tmp
 end
 
+% periods actually removed
+adapted_badperiods = convertPeriods(rm_idx);
+adapted_badperiods = [repmat(badperiods(1),size(adapted_badperiods,1),1), adapted_badperiods];
+
 % remove and store to output
 movie(:,:,rm_idx) = [];
 movie_without_bp.stack = movie;
