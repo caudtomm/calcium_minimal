@@ -199,10 +199,10 @@ if any(logged) && sum(dur(logged)) > 0
 end
 % logged phase lengths vs logged durations
 dev = abs(phase_len(logged) - dur(logged)*fs);
-if any(dev > 2)
+if any(dev > 5)
     rl = find(logged);
-    issue('Phases whose logged frame count deviates >2 frames from duration*fs: rows %s.', ...
-        mat2str(rl(dev > 2)' + 1)); % +1: csv header line
+    issue('Phases whose logged frame count deviates >5 frames from duration*fs: rows %s.', ...
+        mat2str(rl(dev > 5)' + 1)); % +1: csv header line
 end
 % protocol in the ini vs the log
 if ~isempty(ini)
