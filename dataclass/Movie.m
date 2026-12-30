@@ -24,6 +24,17 @@ classdef Movie
         imagingFovUm double = [0 0; 0 0; 0 0; 0 0]  % frame size [um]
     end
 
+    methods (Static)
+        function obj = loadobj(obj)
+            % Stacks may be stored as single to save disk space (see
+            % Preprocessing.convertIntermediatesToSingle), but are always
+            % processed as double. Also applies to Snippets.
+            if isa(obj,'Movie') && isa(obj.stack,'single')
+                obj.stack = double(obj.stack);
+            end
+        end
+    end
+
     methods
         function obj = Movie(src) % Constructor
             % arg 'src' is filename or numerical matrix

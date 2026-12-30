@@ -86,6 +86,15 @@ classdef OpticFlowRegistration < Registration
                 obj.init.internal_settings.input_file = []; % needed because obj retains an active reference to TiffFilename
                 clear options
                 delete(TiffFilename)
+
+                % clean up: delete the registered tiff stack, now in
+                % movie_result (uncompressed duplicate of the output .mat)
+                compensated = fullfiletol(fpathout,'compensated.TIFF');
+                delete(compensated)
+                if exist(compensated,'file')
+                    warning('OpticFlowRegistration:tiffNotDeleted', ...
+                        'Could not delete %s', compensated);
+                end
             else
                 disp('Applying input warp..')
 

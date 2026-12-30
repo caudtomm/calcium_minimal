@@ -141,6 +141,15 @@ fname = ['traces',mode,'.mat'];
 FileOut = fullfiletol(tracesfolder,fname);
 p.sj.traces.save(FileOut,mode,p.autosave);
 
+%% save disk space: convert intermediate movies to single
+% run only once you are happy with the traces. Never touches orig_trials,
+% trials, OFreg_stacks_clahe2raw and OFreg_stacks_clahe2raw_IC.
+% For existing data folders, see tools/compressExistingData.m
+% Registered movies take about half the space, rounded to ~7 digits. They are
+% converted back to double when loaded, so any step can still be rerun.
+
+p.convertIntermediatesToSingle;
+
 %% construct Experiment
 clear all
 

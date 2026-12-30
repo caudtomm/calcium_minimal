@@ -905,6 +905,61 @@ classdef Preprocessing
             % expand with quality metrics (make use of TraceViewer)
         end
 
+        function convertIntermediatesToSingle(obj)
+            % Re-save the subject's intermediate movies with single instead
+            % of double stacks (about half the size for registered movies;
+            % values are rounded to ~7 digits). To be run once preprocessing
+            % is complete. Never touched: orig_trials, trials, the raw
+            % trials registered with the CLAHE warps, and the _IC results.
+            obj.stage('Convert intermediate movies to single');
+            loc = obj.sj.locations;
+            folders = unique({loc.histeqtrials, ...
+                loc.rawtrials_rigidreg, loc.histeqtrials_rigidreg, ...
+                loc.rawtrials_rigidreg_fromhisteq, ...
+                loc.rawtrials_opticflowwarp, loc.histeqtrials_opticflowwarp, ...
+                loc.rawtrials_opticflowwarp_fromhisteq_corrected}, 'stable');
+            protected = {loc.orig_trials, loc.rawtrials, ...
+                loc.rawtrials_opticflowwarp_fromhisteq, ...
+                loc.rawtrials_opticflowwarp_fromhisteq_corrected_noIC};
+            folders = folders(~cellfun(@isempty, folders)); % '' is the subject folder
+            folders = fullfiletol(loc.subject_datapath, folders);
+            folders = folders(~ismember(lower(folders), ...
+                lower(fullfiletol(loc.subject_datapath, protected))));
+
+            % only the subject's movies (not e.g. batch results)
+            files = {};
+            for i = 1:numel(folders)
+                f = fullfiletol(folders{i}, strcat(obj.subjectFileStems, '.mat'));
+                files = [files, f(cellfun(@isfile, f))]; %#ok<AGROW>
+            end
+            n = numel(files);
+            if n == 0
+                fprintf('  no intermediate movies found\n');
+                return
+            end
+
+            % each worker holds the double movie, and single and reloaded copies
+            nworkers = memoryCappedWorkers(files, 4, obj.sj.getMaxMovieBytes);
+            [status, msg] = deal(cell(1,n));
+            [before, after] = deal(zeros(1,n));
+            q = pplog('isquiet'); dq = [];
+            pplog('start', n, 'files');
+            if q && nworkers > 0; dq = pplog('queue'); end
+            parfor (i = 1:n, nworkers)
+                if nworkers > 0; pplog('worker', q, dq); end
+                [status{i}, msg{i}, before(i), after(i)] = ...
+                    pplog('run', @() convertMovieFileToSingle(files{i}));
+                if ~isempty(dq); send(dq, 1); else; pplog('tick'); end
+            end
+            pplog('done');
+
+            for i = find(~strcmp(status,'converted'))
+                warning('Preprocessing:notConverted', '%s: %s (%s)', status{i}, files{i}, msg{i});
+            end
+            fprintf('  %d/%d movies converted: %.1f GB -> %.1f GB\n', ...
+                nnz(strcmp(status,'converted')), n, sum(before)/1e9, sum(after)/1e9);
+        end
+
     end
 end
 

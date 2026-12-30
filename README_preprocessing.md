@@ -72,6 +72,7 @@ Without an odor log or stimulus series, the data is treated as one continuous re
 | PCAICA | Removes the most low-frequency-biased component | |
 | Select registration source | Updates anatomy and reference images | Inspect the registration first |
 | Traces | ROI selection, trace extraction, QC | **GUIs:** draw ROIs, set manual fields, QC traces |
+| Save disk space | Re-saves the intermediate movies as `single` (never `orig_trials`, `trials`, `OFreg_stacks_clahe2raw` or `OFreg_stacks_clahe2raw_IC`), which about halves registered movies. Values are rounded to ~7 digits, and are `double` again when loaded | Run it once you are happy with the traces |
 
 In the bad period GUI, a frame is automatically bad if its similarity to the reference is below the threshold, or if too little of the reference is in view after rigid registration. The result is then cleaned up within each movie file, and manual edits override it. These settings can be changed in the GUI, which updates the labels immediately; `runBadPeriodInference` takes the same names to set the starting values:
 
@@ -138,3 +139,16 @@ The last sections combine subjects listed in `data_record` and save the result, 
 - **Changed the bad periods?** Delete the trial `.mat` files in `orig_trials` (or the old bad periods are reused), run *create fish* again, then redo every later step.
 - **Re-ran registration?** Delete `pcaica.mat` and `pcaica_w.mat` in the subject folder, or the old decomposition is reused.
 - Existing output folders are overwritten.
+
+## Saving disk space in existing data folders
+
+`tools/compressExistingData.m` searches a folder and all its subfolders for leftover `compensated.TIFF` files and intermediate movies:
+
+```matlab
+compressExistingData('W:\path\to\datafolder')         % only lists what it would do
+compressExistingData('W:\path\to\datafolder', true)   % does it
+```
+
+- A TIFF is deleted only if all its frames match the `.mat` movie of the same trial.
+- Movies are converted to `single` as in the last preprocessing step, with the same exclusions.
+- It can be interrupted and restarted: converted movies are listed in `compressExistingData_log.txt` in the searched folder, and skipped next time.
