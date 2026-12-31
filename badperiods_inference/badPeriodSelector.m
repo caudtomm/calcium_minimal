@@ -24,7 +24,11 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %              baseline, a low quantile (default 0.01) in a sliding window
 %              (default 500 frames) within each trial. The threshold line
 %              then follows the reference trace's baseline, so that the same
-%              frames are above it. Display only: labels do not change
+%              frames are above it. Display only: labels do not change.
+%              Both also apply to the colours of the matrix: log colour scale,
+%              and/or the baseline of the consecutive-frame trace (mean of
+%              the two frames' values) subtracted; the colours are then
+%              centred on the median of the shifted threshold line
 %     bottom - bad-frame labels: pre-existing (black, if any), automatic
 %              (grey, from the rule below) and final (red, automatic + manual
 %              edits; blue dots where an edit changed the automatic label)
@@ -158,7 +162,7 @@ x = (1:N)';
 fbin = max(1, ceil(N / opts.max_display));   % heatmap display bin (frames)
 cache = struct();                             % metric -> display matrix
 drag = struct('mode', '', 'val', int8(0), 'f0', 1, 'moved', false, 'x0', 0, 'xl0', [0.5 N+0.5], 'wpix', 1);
-cur = struct('metric', '', 's', [], 'c', [], 'th', NaN, ...
+cur = struct('metric', '', 'name', '', 'heatLim', [0 1], 's', [], 'c', [], 'th', NaN, ...
     'opt', NaN, 'optIoU', NaN, 'optAcc', NaN, ...
     'auto', false(N, 1), 'final', false(N, 1), ...
     'manual', zeros(N, 1, 'int8'), 'frame', 0, ...
@@ -424,25 +428,19 @@ end
             fig.Pointer = 'watch';
             drawnow;
             Dm = bpi_blockDisplayMatrix(D.files, m, D.nfr, D.offset, N, fbin);
-            v = Dm(isfinite(Dm));
-            if isempty(v)
-                lo = 0; hi = 1;
-            else
-                lo = double(min(v)); hi = double(max(v));
-            end
-            cache.(m) = struct('D', Dm, 'lo', lo, 'hi', hi);
+            cache.(m) = Dm;
             fig.Pointer = 'arrow';
         end
-        C = cache.(m);
-        M = size(C.D, 1);
+        cur.name = name;
+        M = size(cache.(m), 1);
         xc = [(fbin + 1)/2, (M - 1)*fbin + (fbin + 1)/2];   % first/last bin centres
-        set(hImg, 'CData', shown(C.D), 'XData', xc, 'YData', xc, 'AlphaData', double(isfinite(C.D)));
+        set(hImg, 'XData', xc, 'YData', xc);
+        updateHeatmap();
         if fbin > 1
             title(axH, sprintf('%s: frame x frame dissimilarity (display: %d-frame bins)', name, fbin), 'Interpreter', 'none');
         else
             title(axH, sprintf('%s: frame x frame dissimilarity', name), 'Interpreter', 'none');
         end
-        cb.Label.String = name;
 
         sv = shown(cur.s(isfinite(cur.s)));
         if isempty(sv)
@@ -526,11 +524,7 @@ end
         hSlider.Value = min(max(shown(t), hSlider.Min), hSlider.Max);
         hEdit.String = sprintf('%.6g', shown(t));
 
-        % diverging colormap centred on the threshold
-        C = cache.(cur.metric);
-        r = max(C.hi - t, t - C.lo);
-        if ~(r > 0); r = max(abs(t), 1) * 1e-6; end
-        axH.CLim = shown(t) + [-r, r];
+        setHeatmapLimits();
 
         % threshold line and y-range
         drawSimilarity();
@@ -539,16 +533,74 @@ end
         refreshLabels();
     end
 
+    function updateBaselines()
+        % baselines of both traces, if not up to date
+        if isempty(cur.bgS)
+            cur.bgC = slidingBaseline(shown(cur.c));
+            cur.bgS = slidingBaseline(shown(cur.s));
+        end
+    end
+
+    function updateHeatmap()
+        % matrix as displayed (all but the colour limits)
+        S = shown(cache.(cur.metric));
+        lab = cur.name;
+        if cur.subBg
+            % the consecutive-frame trace is the diagonal +1 of this matrix
+            updateBaselines();
+            b = accumarray(ceil(x / fbin), cur.bgC, [size(S, 1), 1], @(v) mean(v, 'omitnan'));
+            b(isnan(b)) = 0;
+            S = S - (b + b') / 2;
+            lab = [lab ' - bg'];
+        end
+        v = S(isfinite(S));
+        if cur.logy; v = v(v > 0); end
+        if isempty(v); v = [0.1; 1]; end
+        lo = double(min(v)); hi = double(max(v));
+        if cur.logy
+            lo = max(lo, hi * 1e-3);       % same range as the traces
+            S = max(S, lo, 'includenan');  % e.g. the diagonal: lowest colour
+        end
+        cur.heatLim = [lo hi];
+        set(hImg, 'CData', S, 'AlphaData', double(isfinite(S)));
+        cb.Label.String = lab;
+    end
+
+    function setHeatmapLimits()
+        % diverging colormap centred on the threshold (linear or log)
+        t = shown(cur.th);
+        if cur.subBg
+            updateBaselines();
+            t = median(t - cur.bgS, 'omitnan');
+            if isnan(t); t = shown(cur.th); end
+        end
+        lo = cur.heatLim(1); hi = cur.heatLim(2);
+        if cur.logy
+            t = max(t, lo);
+            r = max([hi / t, t / lo, 1.01]);
+            axH.CLim = [t / r, t * r];     % before ColorScale: valid limits for a log scale
+            axH.ColorScale = 'log';
+        else
+            r = max(hi - t, t - lo);
+            if ~(r > 0); r = max(abs(t), 1) * 1e-6; end
+            axH.ColorScale = 'linear';
+            axH.CLim = [t - r, t + r];
+        end
+    end
+
+    function redraw()
+        updateHeatmap();
+        setHeatmapLimits();
+        drawSimilarity();
+    end
+
     function drawSimilarity()
         % dissimilarity traces, threshold line and y-axis (linear or log)
         c = shown(cur.c);
         s = shown(cur.s);
         t = repmat(shown(cur.th), N, 1);
         if cur.subBg
-            if isempty(cur.bgS)
-                cur.bgC = slidingBaseline(c);
-                cur.bgS = slidingBaseline(s);
-            end
+            updateBaselines();
             c = c - cur.bgC;
             s = s - cur.bgS;
             t = t - cur.bgS;               % same frames above the line
@@ -590,7 +642,7 @@ end
 
     function onLogY(src, ~)
         cur.logy = logical(src.Value);
-        drawSimilarity();
+        redraw();
     end
 
     function b = slidingBaseline(y)
@@ -604,7 +656,7 @@ end
 
     function onSubBg(src, ~)
         cur.subBg = logical(src.Value);
-        drawSimilarity();
+        redraw();
     end
 
     function onBgQuantile(src, ~)
@@ -612,7 +664,7 @@ end
         if v >= 0 && v <= 1
             cur.bgQ = v;
             cur.bgC = []; cur.bgS = [];
-            drawSimilarity();
+            redraw();
         end
         src.String = sprintf('%.4g', cur.bgQ);
     end
@@ -622,7 +674,7 @@ end
         if isfinite(v) && v >= 1
             cur.bgWin = v;
             cur.bgC = []; cur.bgS = [];
-            drawSimilarity();
+            redraw();
         end
         src.String = sprintf('%d', cur.bgWin);
     end
