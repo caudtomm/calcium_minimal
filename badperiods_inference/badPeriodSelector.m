@@ -19,7 +19,10 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %     middle - consecutive-frame dissimilarity (diagonal +1, blue),
 %              dissimilarity to the reference image (orange) and the
 %              threshold (red; frames above it are bad);
-%              'log y' switches to a logarithmic y-axis
+%              'log y' switches to a logarithmic y-axis; 'z-score' shows each
+%              trace as a z-score over all frames of all trials (the threshold
+%              line is scaled like the reference trace). Only one of the two
+%              can be on
 %     bottom - bad-frame labels: pre-existing (black, if any), automatic
 %              (grey, from the rule below) and final (red, automatic + manual
 %              edits; blue dots where an edit changed the automatic label)
@@ -155,9 +158,9 @@ cache = struct();                             % metric -> display matrix
 drag = struct('mode', '', 'val', int8(0), 'f0', 1, 'moved', false, 'x0', 0, 'xl0', [0.5 N+0.5], 'wpix', 1);
 cur = struct('metric', '', 's', [], 'c', [], 'th', NaN, ...
     'opt', NaN, 'optIoU', NaN, 'optAcc', NaN, ...
-    'ylo', 0, 'yhi', 1, 'auto', false(N, 1), 'final', false(N, 1), ...
+    'auto', false(N, 1), 'final', false(N, 1), ...
     'manual', zeros(N, 1, 'int8'), 'frame', 0, ...
-    'off', 1, 'eff', [], 'logy', false, 'minOv', opts.min_accepted_overlap, ...
+    'off', 1, 'eff', [], 'logy', false, 'zscore', false, 'minOv', opts.min_accepted_overlap, ...
     'innerTol', opts.inner_tolerance, 'refrPeriod', opts.refractory_period);
 undo = {};                                    % previous states of cur.manual
 reader = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1], 'fs', 16);
@@ -278,9 +281,12 @@ legend(axL, [hCons hRef hTh], {'consecutive frames (diag+1)', 'vs. reference ima
 axL.XTickLabel = {};
 ylabel(axL, 'dissimilarity');
 
-uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.005 0.283 0.045 0.023], ...
+hLogY = uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.005 0.283 0.045 0.023], ...
     'String', 'log y', 'Value', 0, 'BackgroundColor', bg, 'Callback', @onLogY, ...
     'TooltipString', 'Logarithmic y-axis. Values that a log axis cannot show (e.g. <= 0) are drawn at its edge');
+hZ = uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.052 0.283 0.055 0.023], ...
+    'String', 'z-score', 'Value', 0, 'BackgroundColor', bg, 'Callback', @onZScore, ...
+    'TooltipString', 'Show each trace as a z-score over all frames (display only; the threshold box keeps its units)');
 
 % boolean labels
 axB = axes(fig, 'Units', 'normalized', 'Position', posB);
@@ -424,14 +430,6 @@ end
         end
         cb.Label.String = name;
 
-        yv = shown([cur.c; cur.s]);
-        yv = yv(isfinite(yv));
-        if isempty(yv)
-            cur.ylo = 0; cur.yhi = 1;
-        else
-            cur.ylo = min(yv); cur.yhi = max(yv);
-        end
-
         sv = shown(cur.s(isfinite(cur.s)));
         if isempty(sv)
             smin = 0; smax = 1;
@@ -532,8 +530,18 @@ end
         c = shown(cur.c);
         s = shown(cur.s);
         t = shown(cur.th);
+        if cur.zscore
+            [s, mu, sd] = zscoreFinite(s);
+            t = (t - mu) / sd;             % same scaling as the reference trace
+            c = zscoreFinite(c);
+            axL.YLabel.String = 'dissimilarity (z-score)';
+        else
+            axL.YLabel.String = 'dissimilarity';
+        end
         if ~cur.logy
-            lo = min(cur.ylo, t); hi = max(cur.yhi, t);
+            v = [c; s; t];
+            v = v(isfinite(v));
+            lo = min(v); hi = max(v);
             pad = 0.05 * (hi - lo);
             if ~(pad > 0); pad = max(abs(hi), 1) * 0.05; end
             yl = [lo - pad, hi + pad];
@@ -563,6 +571,14 @@ end
 
     function onLogY(src, ~)
         cur.logy = logical(src.Value);
+        if cur.logy; cur.zscore = false; hZ.Value = 0; end
+        drawSimilarity();
+    end
+
+    function onZScore(src, ~)
+        % z-scores are partly negative: not on a log axis
+        cur.zscore = logical(src.Value);
+        if cur.zscore; cur.logy = false; hLogY.Value = 0; end
         drawSimilarity();
     end
 
@@ -1030,6 +1046,17 @@ if isempty(v)
 else
     v = v(max(1, ceil(q * numel(v))));
 end
+end
+
+function [z, mu, sd] = zscoreFinite(y)
+% z-score over the finite values of y (sd = 1 if they are constant)
+v = y(isfinite(y));
+mu = 0; sd = 1;
+if ~isempty(v)
+    mu = mean(v);
+    if std(v) > 0; sd = std(v); end
+end
+z = (y - mu) / sd;
 end
 
 function y = clipLog(y, lo)
