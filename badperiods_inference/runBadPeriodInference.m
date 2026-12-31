@@ -62,7 +62,7 @@ function [isbadframe, selection] = runBadPeriodInference(datadir, opts)
 %   reference_img, metrics, border_px, spatial_bin, gradient_sigma,
 %   min_valid_frac  : passed to frameQC (see frameQC).
 %   inner_tolerance : bad periods separated by fewer than this many good
-%                     frames are bridged (default 5).
+%                     frames are bridged (default 10).
 %   refractory_period : frames added at the end of each bad period, after
 %                     bridging (default 2).
 %   min_accepted_overlap : frames with less than this fraction (0-1) of the
@@ -102,7 +102,7 @@ arguments
     opts.max_display (1,1) double {mustBeInteger, mustBePositive} = 2500
     opts.metric char = ''
     opts.threshold double = []
-    opts.inner_tolerance (1,1) double {mustBeInteger, mustBeNonnegative} = 5
+    opts.inner_tolerance (1,1) double {mustBeInteger, mustBeNonnegative} = 10
     opts.refractory_period (1,1) double {mustBeInteger, mustBeNonnegative} = 2
     opts.min_accepted_overlap (1,1) double {mustBeInRange(opts.min_accepted_overlap, 0, 1)} = 0.8
 end

@@ -9,18 +9,26 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %           Multiple trials are concatenated (ordered by trial number when
 %           available).
 %
-%   The window shows, for the selected metric:
-%     top    - the frame x frame similarity matrix (block-diagonal over
+%   The window shows similarities as positive dissimilarities (higher = less
+%   similar): 1 - similarity, or -similarity for neg_euclidean (the RMS
+%   difference). This includes the threshold controls, but is display only:
+%   the threshold option and all outputs are similarities.
+%   For the selected metric:
+%     top    - the frame x frame dissimilarity matrix (block-diagonal over
 %              trials, vik colormap centred on the threshold)
-%     middle - consecutive-frame similarity (diagonal +1, blue), similarity
-%              to the reference image (orange) and the threshold (red);
+%     middle - consecutive-frame dissimilarity (diagonal +1, blue),
+%              dissimilarity to the reference image (orange) and the
+%              threshold (red; frames above it are bad);
 %              'log y' switches to a logarithmic y-axis
 %     bottom - bad-frame labels: pre-existing (black, if any), automatic
 %              (grey, from the rule below) and final (red, automatic + manual
 %              edits; blue dots where an edit changed the automatic label)
 %     right  - the selected frame, as judged by frameQC (rigidly registered),
 %              and the reference image. The grey scale is fixed within a
-%              trial, so that brightness changes stay visible.
+%              trial, so that brightness changes stay visible. 'Play' plays
+%              the movie from the shown frame to the end of the trial, at
+%              1x, 2x (default) or 4x the recording speed. Frames are
+%              skipped if they cannot be read fast enough.
 %   Trial extents are drawn as transparent boxes. The plots on the left
 %   share the x-axis: drag the upper two to pan, scroll to zoom, double-click
 %   them (or 'Reset view') to show everything.
@@ -65,9 +73,10 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %   max_display : max. heatmap size in bins; larger concatenations are
 %                 block-averaged for display only (default 2500).
 %   metric      : initially selected metric (default: first available).
-%   threshold   : initial threshold (default: 5% lowest reference similarity).
+%   threshold   : initial threshold, as a similarity (default: 5% lowest
+%                 reference similarity).
 %   inner_tolerance      : initial value; bridge gaps of fewer than this many good frames
-%                 between bad periods (default 5; 0 = no bridging).
+%                 between bad periods (default 10; 0 = no bridging).
 %   refractory_period    : initial value; frames added at the end of each bad period, after
 %                 bridging (default 2; 0 = none).
 %   min_accepted_overlap : initial minimum fraction (0-1) of the reference in
@@ -104,7 +113,7 @@ arguments
     opts.max_display (1,1) double {mustBeInteger, mustBePositive} = 2500
     opts.metric char = ''
     opts.threshold double = []
-    opts.inner_tolerance (1,1) double {mustBeInteger, mustBeNonnegative} = 5
+    opts.inner_tolerance (1,1) double {mustBeInteger, mustBeNonnegative} = 10
     opts.refractory_period (1,1) double {mustBeInteger, mustBeNonnegative} = 2
     opts.min_accepted_overlap (1,1) double {mustBeInRange(opts.min_accepted_overlap, 0, 1)} = 0.8
 end
@@ -148,10 +157,12 @@ cur = struct('metric', '', 's', [], 'c', [], 'th', NaN, ...
     'opt', NaN, 'optIoU', NaN, 'optAcc', NaN, ...
     'ylo', 0, 'yhi', 1, 'auto', false(N, 1), 'final', false(N, 1), ...
     'manual', zeros(N, 1, 'int8'), 'frame', 0, ...
-    'eff', [], 'logy', false, 'minOv', opts.min_accepted_overlap, ...
+    'off', 1, 'eff', [], 'logy', false, 'minOv', opts.min_accepted_overlap, ...
     'innerTol', opts.inner_tolerance, 'refrPeriod', opts.refractory_period);
 undo = {};                                    % previous states of cur.manual
-reader = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1]);
+reader = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1], 'fs', 16);
+speeds = [1 2 4];                             % playback speeds (x recording speed)
+play = struct('speed', 2, 'f0', 1, 't0', tic, 'last', 0);   % anchor: frame f0 at time t0
 
 mi = 1;
 if ~isempty(opts.metric)
@@ -181,7 +192,8 @@ hMetric = uicontrol(fig, 'Style', 'popupmenu', 'Units', 'normalized', ...
     'Position', [0.055 0.962 0.10 0.03], 'String', metrics, 'Value', mi, ...
     'Callback', @onMetric);
 uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.16 0.96 0.05 0.027], ...
-    'String', 'threshold:', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
+    'String', 'threshold:', 'HorizontalAlignment', 'right', 'BackgroundColor', bg, ...
+    'TooltipString', 'Frames with a higher dissimilarity to the reference are bad (saved as a similarity)');
 hSlider = uicontrol(fig, 'Style', 'slider', 'Units', 'normalized', ...
     'Position', [0.215 0.964 0.19 0.025], 'Min', 0, 'Max', 1, 'Value', 0.5, ...
     'SliderStep', [0.002 0.02], 'Callback', @onSlider);
@@ -224,7 +236,7 @@ posH = [0.06 0.53 0.60 0.37];
 posL = [0.06 0.31 0.60 0.20];
 posB = [0.06 0.10 0.60 0.18];
 posF = [0.735 0.53 0.255 0.36];
-posR = [0.735 0.13 0.255 0.34];
+posR = [0.735 0.13 0.255 0.33];
 
 % heatmap
 axH = axes(fig, 'Units', 'normalized', 'Position', posH);
@@ -236,7 +248,7 @@ axH.Color = [0.75 0.75 0.75];      % shown where similarity is undefined (betwee
 axH.Box = 'on';
 axH.Layer = 'top';
 axH.XTickLabel = {};
-colormap(axH, bpi_vik());
+colormap(axH, flipud(bpi_vik()));   % flipped: dissimilarities are shown
 ylabel(axH, 'frame');
 Vh = zeros(4*K, 2);
 for k = 1:K
@@ -264,7 +276,7 @@ hTh = plot(axL, [0.5 N+0.5], [NaN NaN], '--', 'Color', [0.8 0 0], 'LineWidth', 1
 legend(axL, [hCons hRef hTh], {'consecutive frames (diag+1)', 'vs. reference image', 'threshold'}, ...
     'Location', 'northeast', 'Interpreter', 'none', 'AutoUpdate', 'off');
 axL.XTickLabel = {};
-ylabel(axL, 'similarity');
+ylabel(axL, 'dissimilarity');
 
 uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.005 0.283 0.045 0.023], ...
     'String', 'log y', 'Value', 0, 'BackgroundColor', bg, 'Callback', @onLogY, ...
@@ -311,6 +323,18 @@ title(axF, 'click a plot to show a frame', 'FontSize', 9, 'Interpreter', 'none')
 [axR, hR] = makeImageAxes(fig, posR);
 title(axR, 'reference image', 'FontSize', 9, 'Interpreter', 'none');
 
+% playback controls, below the frame image
+hPlay = uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
+    'Position', [0.735 0.494 0.075 0.03], 'String', 'Play', 'Callback', @onPlay, ...
+    'TooltipString', 'Play the movie from the shown frame to the end of the trial');
+hSpeed = gobjects(1, numel(speeds));
+for k = 1:numel(speeds)
+    hSpeed(k) = uicontrol(fig, 'Style', 'togglebutton', 'Units', 'normalized', ...
+        'Position', [0.82 + 0.035*(k-1), 0.494, 0.033, 0.03], 'String', sprintf('%dx', speeds(k)), ...
+        'Value', speeds(k) == play.speed, 'Callback', @(~, ~) setSpeed(k), ...
+        'TooltipString', 'Playback speed, relative to the recording');
+end
+
 % edit controls
 uicontrol(fig, 'Style', 'pushbutton', 'Units', 'normalized', ...
     'Position', [0.735 0.075 0.075 0.035], 'String', 'Undo edit', 'Callback', @(~, ~) undoEdit());
@@ -347,7 +371,11 @@ fig.CloseRequestFcn = @onClose;
 % ------------------------------------------------------------- start
 setMetric(mi, opts.threshold);
 resetView();
+tmr = timer('ExecutionMode', 'fixedSpacing', 'Period', 0.02, 'BusyMode', 'drop', ...
+    'TimerFcn', @onTick);
 uiwait(fig);
+stop(tmr);
+delete(tmr);
 reader = [];     % closes the open .tif, if any
 
 if ~saved
@@ -356,9 +384,19 @@ end
 
 
     %% ------------------------------------------------- nested functions
+    function y = shown(s)
+        % similarity -> displayed dissimilarity (>= 0), and back
+        y = cur.off - s;
+    end
+
     function setMetric(i, th0)
         m = metrics{i};
         cur.metric = m;
+        if strcmp(m, 'neg_euclidean')
+            cur.off = 0; name = 'euclidean (RMS difference)';
+        else
+            cur.off = 1; name = ['1 - ' m];
+        end
         cur.s = D.ref.(m);
         cur.c = D.consec.(m);
 
@@ -378,15 +416,15 @@ end
         C = cache.(m);
         M = size(C.D, 1);
         xc = [(fbin + 1)/2, (M - 1)*fbin + (fbin + 1)/2];   % first/last bin centres
-        set(hImg, 'CData', C.D, 'XData', xc, 'YData', xc, 'AlphaData', double(isfinite(C.D)));
+        set(hImg, 'CData', shown(C.D), 'XData', xc, 'YData', xc, 'AlphaData', double(isfinite(C.D)));
         if fbin > 1
-            title(axH, sprintf('%s: frame x frame similarity (display: %d-frame bins)', m, fbin), 'Interpreter', 'none');
+            title(axH, sprintf('%s: frame x frame dissimilarity (display: %d-frame bins)', name, fbin), 'Interpreter', 'none');
         else
-            title(axH, sprintf('%s: frame x frame similarity', m), 'Interpreter', 'none');
+            title(axH, sprintf('%s: frame x frame dissimilarity', name), 'Interpreter', 'none');
         end
-        cb.Label.String = m;
+        cb.Label.String = name;
 
-        yv = [cur.c; cur.s];
+        yv = shown([cur.c; cur.s]);
         yv = yv(isfinite(yv));
         if isempty(yv)
             cur.ylo = 0; cur.yhi = 1;
@@ -394,7 +432,7 @@ end
             cur.ylo = min(yv); cur.yhi = max(yv);
         end
 
-        sv = cur.s(isfinite(cur.s));
+        sv = shown(cur.s(isfinite(cur.s)));
         if isempty(sv)
             smin = 0; smax = 1;
         else
@@ -427,7 +465,7 @@ end
         if D.hasPre
             [cur.opt, cur.optIoU, cur.optAcc] = bpi_optimalThreshold(cur.eff, D.pre);
             hOpt.String = sprintf('optimal threshold: %.6g   (IoU %.1f%%, accuracy %.1f%%)', ...
-                cur.opt, 100*cur.optIoU, 100*cur.optAcc);
+                shown(cur.opt), 100*cur.optIoU, 100*cur.optAcc);
             if isfinite(cur.opt)
                 hApply.Enable = 'on';
             else
@@ -470,16 +508,17 @@ end
     end
 
     function setThreshold(t)
+        % t: similarity
         if ~isfinite(t); return; end
         cur.th = t;
-        hSlider.Value = min(max(t, hSlider.Min), hSlider.Max);
-        hEdit.String = sprintf('%.6g', t);
+        hSlider.Value = min(max(shown(t), hSlider.Min), hSlider.Max);
+        hEdit.String = sprintf('%.6g', shown(t));
 
         % diverging colormap centred on the threshold
         C = cache.(cur.metric);
         r = max(C.hi - t, t - C.lo);
         if ~(r > 0); r = max(abs(t), 1) * 1e-6; end
-        axH.CLim = [t - r, t + r];
+        axH.CLim = shown(t) + [-r, r];
 
         % threshold line and y-range
         drawSimilarity();
@@ -489,34 +528,33 @@ end
     end
 
     function drawSimilarity()
-        % similarity traces, threshold line and y-axis (linear or log)
-        t = cur.th;
+        % dissimilarity traces, threshold line and y-axis (linear or log)
+        c = shown(cur.c);
+        s = shown(cur.s);
+        t = shown(cur.th);
         if ~cur.logy
             lo = min(cur.ylo, t); hi = max(cur.yhi, t);
             pad = 0.05 * (hi - lo);
             if ~(pad > 0); pad = max(abs(hi), 1) * 0.05; end
             yl = [lo - pad, hi + pad];
-            set(hCons, 'YData', cur.c);
-            set(hRef, 'YData', cur.s);
+            hCons.YData = c;
+            hRef.YData = s;
             hTh.YData = [t t];
             axL.YScale = 'linear';
             axL.YLim = yl;
         else
-            % a log axis shows one sign only (negative for neg_euclidean).
-            % Values of the other sign, zeros and values > 3 decades below
-            % the maximum are drawn at the edge, so that no frame disappears
-            sgn = 1;
-            if cur.yhi <= 0; sgn = -1; end
-            u = sgn * [cur.c; cur.s; t];
+            % values <= 0 or > 3 decades below the maximum are drawn at the
+            % edge, so that no frame disappears
+            u = [c; s; t];
             u = u(u > 0 & isfinite(u));
             if isempty(u); u = 1; end
             hi = max(u);
             lo = max(min(u), hi * 1e-3);
             r = max((hi / lo) ^ 0.05, 1.01);
-            yl = sort(sgn * [lo / r, hi * r]);
-            hCons.YData = clipLog(cur.c, sgn, lo);
-            hRef.YData = clipLog(cur.s, sgn, lo);
-            hTh.YData = clipLog([t t], sgn, lo);
+            yl = [lo / r, hi * r];
+            hCons.YData = clipLog(c, lo);
+            hRef.YData = clipLog(s, lo);
+            hTh.YData = clipLog([t t], lo);
             axL.YLim = yl;       % before YScale: valid limits for a log axis
             axL.YScale = 'log';
         end
@@ -631,6 +669,55 @@ end
         end
     end
 
+    function onPlay(~, ~)
+        if strcmp(tmr.Running, 'on')
+            stopPlay();
+            return
+        end
+        f = max(cur.frame, 1);
+        kt = trialOf(f);
+        if f == D.offset(kt) + D.nfr(kt); f = f + 1; end   % at the end: next trial
+        showFrame(f);
+        if reader.trial == 0; return; end                  % movie not readable
+        anchorPlay();
+        hPlay.String = 'Pause';
+        if strcmp(tmr.Running, 'off'); start(tmr); end
+    end
+
+    function stopPlay()
+        stop(tmr);
+        hPlay.String = 'Play';
+    end
+
+    function anchorPlay()
+        play.f0 = cur.frame;
+        play.last = cur.frame;
+        play.t0 = tic;
+    end
+
+    function setSpeed(i)
+        % exactly one speed is selected
+        set(hSpeed, 'Value', 0);
+        hSpeed(i).Value = 1;
+        play.speed = speeds(i);
+        anchorPlay();
+    end
+
+    function onTick(~, ~)
+        if ~isgraphics(fig); stop(tmr); return; end
+        if cur.frame ~= play.last; anchorPlay(); end       % user moved to another frame
+        % frame due now (skips frames if reading or drawing is too slow)
+        kt = trialOf(play.f0);
+        fend = D.offset(kt) + D.nfr(kt);
+        f = min(play.f0 + floor(toc(play.t0) * reader.fs * play.speed), fend);
+        if f ~= cur.frame
+            showFrame(f);
+            play.last = cur.frame;
+        end
+        if f == fend || reader.trial == 0; stopPlay(); end
+        drawnow;      % last: the window may be closed here
+    end
+
     function updateFrameTitle()
         f = cur.frame;
         if f == 0; return; end
@@ -641,8 +728,8 @@ end
             lab = 'good'; col = [0 0.45 0.2];
         end
         if cur.manual(f) ~= 0; lab = [lab ' (manual)']; end
-        title(axF, sprintf('trial %d, frame %d/%d: %s, similarity %.4g, overlap %.0f%%', ...
-            D.trial_num(kt), f - D.offset(kt), D.nfr(kt), lab, cur.s(f), ...
+        title(axF, sprintf('trial %d, frame %d/%d: %s, dissimilarity %.4g, overlap %.0f%%', ...
+            D.trial_num(kt), f - D.offset(kt), D.nfr(kt), lab, shown(cur.s(f)), ...
             100*D.overlap(f)), 'Color', col);
     end
 
@@ -684,15 +771,15 @@ end
     end
 
     function onSlider(src, ~)
-        setThreshold(src.Value);
+        setThreshold(shown(src.Value));
     end
 
     function onEdit(src, ~)
         v = str2double(src.String);
         if isfinite(v)
-            setThreshold(v);
+            setThreshold(shown(v));
         else
-            src.String = sprintf('%.6g', cur.th);
+            src.String = sprintf('%.6g', shown(cur.th));
         end
     end
 
@@ -859,7 +946,7 @@ end
                 mkdir(p);
             end
             robust_io('save', outfile, struct('badperiod_selection', res));
-            fprintf('badPeriodSelector: saved selection (%s, threshold %.6g, %d bad frames) to %s\n', ...
+            fprintf('badPeriodSelector: saved selection (%s, similarity threshold %.6g, %d bad frames) to %s\n', ...
                 res.metric, res.threshold, nnz(res.isbadframe), outfile);
         catch ME
             errordlg(sprintf('Saving failed:\n%s', ME.message), 'Bad period selector');
@@ -945,10 +1032,10 @@ else
 end
 end
 
-function y = clipLog(y, sgn, lo)
-% y limited to values of sign sgn and magnitude >= lo; NaN stays NaN
+function y = clipLog(y, lo)
+% y limited to values >= lo; NaN stays NaN
 ok = ~isnan(y);
-y(ok) = sgn * max(sgn * y(ok), lo);
+y(ok) = max(y(ok), lo);
 end
 
 function [ax, h] = makeImageAxes(fig, pos)
@@ -976,7 +1063,7 @@ end
 
 function r = openTrial(qcfile, qc)
 % source movie of a trial, for reading single frames (see readFrame)
-r = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1]);
+r = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1], 'fs', []);
 src = '';
 if isfield(qc, 'source_file'); src = char(qc.source_file); end
 if ~isfile(src)
@@ -986,14 +1073,30 @@ end
 if strcmpi(ext, '.mat')
     s = load(src, 'movie');
     r.stack = s.movie.stack;
+    r.fs = s.movie.fs;
 else
     r.tif = Tiff(src, 'r');      % frames are read one by one
+    r.fs = tiffFramerate(r.tif);
+end
+if isempty(r.fs) || ~isfinite(r.fs) || r.fs <= 0
+    r.fs = 16;                   % unknown: same default as Movie.play
 end
 w = whos('-file', qcfile);
 if any(strcmp({w.name}, 'rigidreg'))
     s = load(qcfile, 'rigidreg');
     r.shifts = s.rigidreg.shifts;
 end
+end
+
+function fs = tiffFramerate(tif)
+% frame rate (Hz) from the ScanImage header; NaN if not found
+txt = '';
+for tag = {'ImageDescription', 'Software'}
+    try, txt = [txt, newline, getTag(tif, tag{1})]; catch, end %#ok<AGROW>
+end
+tok = regexp(txt, 'SI\.hRoiManager\.scanFrameRate\s*=\s*([\d\.eE+-]+)', 'tokens', 'once');
+fs = NaN;
+if ~isempty(tok); fs = str2double(tok{1}); end
 end
 
 function img = readFrame(r, f)

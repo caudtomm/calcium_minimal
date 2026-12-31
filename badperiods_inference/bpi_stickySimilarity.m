@@ -7,7 +7,7 @@ function e = bpi_stickySimilarity(s, forced, nfr, inner_tolerance, refractory_pe
 %   gives, for ANY threshold, exactly the result of these steps:
 %     1. bad frames: ~(s >= threshold) | forced
 %     2. bridging: bad periods separated by fewer than inner_tolerance good
-%        frames are merged (default 5: gaps of up to 4 frames are closed)
+%        frames are merged (e.g. 10: gaps of up to 9 frames are closed)
 %     3. tail: every resulting period is extended by refractory_period
 %        frames at its end (periods are not bridged again afterwards)
 %   Each trial is treated separately: nothing crosses trial borders.

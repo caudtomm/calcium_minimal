@@ -79,12 +79,14 @@ In the bad period GUI, a frame is automatically bad if its similarity to the ref
 | Setting | In the GUI | Default | Effect |
 | --- | --- | --- | --- |
 | `min_accepted_overlap` | *min. overlap* | 0.8 | Minimum fraction of the reference in view |
-| `inner_tolerance` | *bridge gaps <* | 5 | Bad periods with fewer than this many good frames between them are merged |
+| `inner_tolerance` | *bridge gaps <* | 10 | Bad periods with fewer than this many good frames between them are merged |
 | `refractory_period` | *tail +* | 2 | Frames added at the end of each bad period, after merging |
 
 Using the GUI:
 
-- **Review:** `n` / `p` zooms to the next / previous bad period and shows its first frame next to the reference; `j` / `k`, or scrolling on the frame image, steps through frames. Click the similarity plots to show any frame (e.g. to look for missed ones). *log y* switches the similarity traces to a logarithmic axis.
+- **Units:** the window shows *dissimilarity* (1 - similarity, or the RMS difference for `neg_euclidean`), including the threshold: frames above the line are bad. Saved values, and the `threshold` option, are similarities.
+- **Review:** `n` / `p` zooms to the next / previous bad period and shows its first frame next to the reference; `j` / `k`, or scrolling on the frame image, steps through frames. Click the similarity plots to show any frame (e.g. to look for missed ones). *log y* switches the traces to a logarithmic axis.
+- **Play:** *Play*, below the frame image, plays the movie from the shown frame to the end of the trial, at 1x, 2x (default) or 4x the recording speed.
 - **Edit:** in the bottom (label) plot, left-drag marks frames bad, right-drag good, shift-drag returns them to automatic. `b` / `g` / `a` does the same for the shown frame, `u` undoes.
 - **Reopening:** saved labels come back as *pre-existing*. Click *Use pre-existing* to continue from them; otherwise saving replaces them (the old CSV is kept as `.bak.csv`).
 
