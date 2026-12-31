@@ -19,10 +19,12 @@ function [isbadframe, selection] = badPeriodSelector(input, opts)
 %     middle - consecutive-frame dissimilarity (diagonal +1, blue),
 %              dissimilarity to the reference image (orange) and the
 %              threshold (red; frames above it are bad);
-%              'log y' switches to a logarithmic y-axis; 'z-score' shows each
-%              trace as a z-score over all frames of all trials (the threshold
-%              line is scaled like the reference trace). Only one of the two
-%              can be on
+%              'log y' switches to a logarithmic y-axis (values <= 0 are not
+%              drawn); 'subtract bg' subtracts from each trace its own
+%              baseline, a low quantile (default 0.01) in a sliding window
+%              (default 500 frames) within each trial. The threshold line
+%              then follows the reference trace's baseline, so that the same
+%              frames are above it. Display only: labels do not change
 %     bottom - bad-frame labels: pre-existing (black, if any), automatic
 %              (grey, from the rule below) and final (red, automatic + manual
 %              edits; blue dots where an edit changed the automatic label)
@@ -160,7 +162,8 @@ cur = struct('metric', '', 's', [], 'c', [], 'th', NaN, ...
     'opt', NaN, 'optIoU', NaN, 'optAcc', NaN, ...
     'auto', false(N, 1), 'final', false(N, 1), ...
     'manual', zeros(N, 1, 'int8'), 'frame', 0, ...
-    'off', 1, 'eff', [], 'logy', false, 'zscore', false, 'minOv', opts.min_accepted_overlap, ...
+    'off', 1, 'eff', [], 'logy', false, 'subBg', false, ...
+    'bgQ', 0.01, 'bgWin', 500, 'bgC', [], 'bgS', [], 'minOv', opts.min_accepted_overlap, ...
     'innerTol', opts.inner_tolerance, 'refrPeriod', opts.refractory_period);
 undo = {};                                    % previous states of cur.manual
 reader = struct('trial', 0, 'tif', [], 'stack', [], 'shifts', [], 'clim', [0 1], 'fs', 16);
@@ -274,19 +277,29 @@ hCons = plot(axL, x, nan(N, 1), 'Color', [0 0.35 0.9], 'LineWidth', 1, ...
     'HitTest', 'off', 'PickableParts', 'none');
 hRef = plot(axL, x, nan(N, 1), 'Color', [0.85 0.33 0.10], 'LineWidth', 1, ...
     'HitTest', 'off', 'PickableParts', 'none');
-hTh = plot(axL, [0.5 N+0.5], [NaN NaN], '--', 'Color', [0.8 0 0], 'LineWidth', 1.25, ...
+hTh = plot(axL, x, nan(N, 1), '--', 'Color', [0.8 0 0], 'LineWidth', 1.25, ...
     'HitTest', 'off', 'PickableParts', 'none');
 legend(axL, [hCons hRef hTh], {'consecutive frames (diag+1)', 'vs. reference image', 'threshold'}, ...
     'Location', 'northeast', 'Interpreter', 'none', 'AutoUpdate', 'off');
 axL.XTickLabel = {};
 ylabel(axL, 'dissimilarity');
 
-hLogY = uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.005 0.283 0.045 0.023], ...
+uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.005 0.283 0.045 0.023], ...
     'String', 'log y', 'Value', 0, 'BackgroundColor', bg, 'Callback', @onLogY, ...
-    'TooltipString', 'Logarithmic y-axis. Values that a log axis cannot show (e.g. <= 0) are drawn at its edge');
-hZ = uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.052 0.283 0.055 0.023], ...
-    'String', 'z-score', 'Value', 0, 'BackgroundColor', bg, 'Callback', @onZScore, ...
-    'TooltipString', 'Show each trace as a z-score over all frames (display only; the threshold box keeps its units)');
+    'TooltipString', 'Logarithmic y-axis. Values <= 0 are not drawn');
+uicontrol(fig, 'Style', 'checkbox', 'Units', 'normalized', 'Position', [0.052 0.283 0.065 0.023], ...
+    'String', 'subtract bg', 'Value', 0, 'BackgroundColor', bg, 'Callback', @onSubBg, ...
+    'TooltipString', 'Subtract from each trace its sliding low quantile (display only: labels and threshold do not change)');
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.12 0.281 0.04 0.023], ...
+    'String', 'quantile:', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
+uicontrol(fig, 'Style', 'edit', 'Units', 'normalized', 'Position', [0.162 0.282 0.03 0.026], ...
+    'String', sprintf('%.4g', cur.bgQ), 'Callback', @onBgQuantile, ...
+    'TooltipString', 'Quantile (0-1) used as the baseline, e.g. 0.01 = 1st percentile');
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', 'Position', [0.194 0.281 0.075 0.023], ...
+    'String', 'window (frames):', 'HorizontalAlignment', 'right', 'BackgroundColor', bg);
+uicontrol(fig, 'Style', 'edit', 'Units', 'normalized', 'Position', [0.271 0.282 0.03 0.026], ...
+    'String', sprintf('%d', cur.bgWin), 'Callback', @onBgWindow, ...
+    'TooltipString', 'Length of the sliding window; should be longer than the bad periods');
 
 % boolean labels
 axB = axes(fig, 'Units', 'normalized', 'Position', posB);
@@ -405,6 +418,7 @@ end
         end
         cur.s = D.ref.(m);
         cur.c = D.consec.(m);
+        cur.bgC = []; cur.bgS = [];      % baselines: computed when needed
 
         if ~isfield(cache, m)
             fig.Pointer = 'watch';
@@ -529,30 +543,35 @@ end
         % dissimilarity traces, threshold line and y-axis (linear or log)
         c = shown(cur.c);
         s = shown(cur.s);
-        t = shown(cur.th);
-        if cur.zscore
-            [s, mu, sd] = zscoreFinite(s);
-            t = (t - mu) / sd;             % same scaling as the reference trace
-            c = zscoreFinite(c);
-            axL.YLabel.String = 'dissimilarity (z-score)';
+        t = repmat(shown(cur.th), N, 1);
+        if cur.subBg
+            if isempty(cur.bgS)
+                cur.bgC = slidingBaseline(c);
+                cur.bgS = slidingBaseline(s);
+            end
+            c = c - cur.bgC;
+            s = s - cur.bgS;
+            t = t - cur.bgS;               % same frames above the line
+            axL.YLabel.String = 'dissimilarity - bg';
         else
             axL.YLabel.String = 'dissimilarity';
         end
         if ~cur.logy
             v = [c; s; t];
             v = v(isfinite(v));
+            if isempty(v); v = 0; end
             lo = min(v); hi = max(v);
             pad = 0.05 * (hi - lo);
             if ~(pad > 0); pad = max(abs(hi), 1) * 0.05; end
             yl = [lo - pad, hi + pad];
             hCons.YData = c;
             hRef.YData = s;
-            hTh.YData = [t t];
+            hTh.YData = t;
             axL.YScale = 'linear';
             axL.YLim = yl;
         else
-            % values <= 0 or > 3 decades below the maximum are drawn at the
-            % edge, so that no frame disappears
+            % values <= 0 are not drawn; positive ones > 3 decades below the
+            % maximum are drawn at the edge
             u = [c; s; t];
             u = u(u > 0 & isfinite(u));
             if isempty(u); u = 1; end
@@ -562,7 +581,7 @@ end
             yl = [lo / r, hi * r];
             hCons.YData = clipLog(c, lo);
             hRef.YData = clipLog(s, lo);
-            hTh.YData = clipLog([t t], lo);
+            hTh.YData = clipLog(t, lo);
             axL.YLim = yl;       % before YScale: valid limits for a log axis
             axL.YScale = 'log';
         end
@@ -571,15 +590,41 @@ end
 
     function onLogY(src, ~)
         cur.logy = logical(src.Value);
-        if cur.logy; cur.zscore = false; hZ.Value = 0; end
         drawSimilarity();
     end
 
-    function onZScore(src, ~)
-        % z-scores are partly negative: not on a log axis
-        cur.zscore = logical(src.Value);
-        if cur.zscore; cur.logy = false; hLogY.Value = 0; end
+    function b = slidingBaseline(y)
+        % sliding quantile of y, separately for each trial
+        b = nan(N, 1);
+        for kt = 1:K
+            idx = D.offset(kt) + (1:D.nfr(kt));
+            b(idx) = slidingQuantile(y(idx), cur.bgQ, cur.bgWin);
+        end
+    end
+
+    function onSubBg(src, ~)
+        cur.subBg = logical(src.Value);
         drawSimilarity();
+    end
+
+    function onBgQuantile(src, ~)
+        v = str2double(src.String);
+        if v >= 0 && v <= 1
+            cur.bgQ = v;
+            cur.bgC = []; cur.bgS = [];
+            drawSimilarity();
+        end
+        src.String = sprintf('%.4g', cur.bgQ);
+    end
+
+    function onBgWindow(src, ~)
+        v = round(str2double(src.String));
+        if isfinite(v) && v >= 1
+            cur.bgWin = v;
+            cur.bgC = []; cur.bgS = [];
+            drawSimilarity();
+        end
+        src.String = sprintf('%d', cur.bgWin);
     end
 
     % --------------------------------------------------- manual edits
@@ -1048,19 +1093,9 @@ else
 end
 end
 
-function [z, mu, sd] = zscoreFinite(y)
-% z-score over the finite values of y (sd = 1 if they are constant)
-v = y(isfinite(y));
-mu = 0; sd = 1;
-if ~isempty(v)
-    mu = mean(v);
-    if std(v) > 0; sd = std(v); end
-end
-z = (y - mu) / sd;
-end
-
 function y = clipLog(y, lo)
-% y limited to values >= lo; NaN stays NaN
+% for a log axis: values <= 0 -> NaN, positive ones limited to >= lo
+y(y <= 0) = NaN;
 ok = ~isnan(y);
 y(ok) = max(y(ok), lo);
 end
