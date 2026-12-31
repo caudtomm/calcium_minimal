@@ -20,7 +20,7 @@ pplog('quiet', quiet);
 
 % headless: don't show figure windows during preprocessing (figure files are
 % still saved). Steps that need manual input still open their windows.
-headless = false;
+headless = true;
 
 %% bad period inference (manual input required)
 
@@ -124,7 +124,7 @@ p = p.selectROIs; % manual input required
 p.sj = p.sj.setManually; % manual input required
 p.sj.save2mat(p.autosave);
 
-tracesfolder = 'traces\conservative2';
+tracesfolder = 'traces\IC1';
 if ~isfolder(tracesfolder); mkdir(tracesfolder); end
 % Independently triggered trials: traces are [t, roi, trial], F0 per trial.
 % Continuous acquisitions (idle or with stimulations): one uninterrupted
@@ -144,7 +144,7 @@ p.sj.traces.save(FileOut,mode,p.autosave);
 %% save disk space: convert intermediate movies to single
 % run only once you are happy with the traces. Never touches orig_trials,
 % trials, OFreg_stacks_clahe2raw and OFreg_stacks_clahe2raw_IC.
-% For existing data folders, see tools/compressExistingData.m
+% For existing data folders, see compressExistingData.m
 % Registered movies take about half the space, rounded to ~7 digits. They are
 % converted back to double when loaded, so any step can still be rerun.
 
