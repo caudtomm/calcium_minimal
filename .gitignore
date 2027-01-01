@@ -6,7 +6,7 @@ CLAUDE.md
 settings.*
 
 # ignore folders
-/temporary/
+#/temporary/
 /.vscode/
 /.envs/
 /libraries/
